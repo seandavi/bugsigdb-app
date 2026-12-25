@@ -244,6 +244,37 @@ async def test_match_taxa(db):
         ("none", []), ("none", [])]
 
 
+async def test_a_match_must_agree_with_the_pasted_lineage(db):
+    got = await matches(db, "g__Bacillus|s__Homo sapiens", "p__Firmicutes|f__Hominidae|g__Bacillus", "2|1239|9606",
+                        "Hominidae|999")
+    assert [(status, found[0]) for status, found in got] == [
+        ("none", 9606), ("none", 1386), ("none", 9606), ("none", 853)]
+    assert await matches(
+        db, "d__Eukaryota|g__Bacillus", "k__Bacteria|f__No such family|s__Faecalibacterium prausnitzii",
+        "p__Bacillota|g__Faecalibacterium", "p__Firmicutes|g__Faecalibacterium", "2|1239|216851|999",
+    ) == [("exact", [55087]), ("exact", [853]), ("exact", [216851]), ("exact", [216851]), ("synonym", [853])]
+
+
+async def test_a_match_must_have_the_rank_its_prefix_says(db):
+    (status, found), = await matches(db, "s__Faecalibacterium")
+    assert (status, found[0]) == ("none", 216851)
+    assert await matches(db, "s__Homininae", "k__Bacteria") == [("exact", [207598]), ("exact", [2])]
+
+
+async def test_a_match_lists_other_taxa_known_by_its_name(db):
+    (nitrospira,) = await vocab.match_taxa(db, ["Nitrospira"])
+    assert nitrospira["status"] == "exact"
+    assert [(c["tax_id"], c["matched"]) for c in nitrospira["candidates"]] == [(1234, None), (203693, "Nitrospira")]
+    assert await matches(db, "g__Nitrospira", "Bacteria") == [("exact", [1234]), ("exact", [2])]  # not the insect
+
+
+async def test_ids_can_be_written_with_a_prefix(db):
+    written = ["853", "NCBITAXON:853", "NCBITaxon_853", "999", "NCBITAXON:999"]
+    assert await matches(db, *written) == [("exact", [853])] * 3 + [("synonym", [853])] * 2
+    for text in written:
+        assert [t["tax_id"] for t in await vocab.search_taxa(db, text)] == [853]
+
+
 async def test_taxa_the_dump_cannot_write_are_left_out(db):
     left_out = [t for t, *_ in UNWRITABLE]
     assert await vocab.lineage(db, left_out) == {}
@@ -264,6 +295,7 @@ async def test_lineage_writes_what_the_dump_does(db):
         9606: ("2759|9604|207598|9606", "d__Eukaryota|f__Hominidae|s__Homininae|s__Homo sapiens"),
         999: ("2|1239|216851|853", "d__Bacteria|p__Bacillota|g__Faecalibacterium|s__Faecalibacterium prausnitzii"),
     }
+    assert await vocab.lineage(db, [853, 853]) == await vocab.lineage(db, [853])
 
 
 async def test_allowed_most_used_first(db):
