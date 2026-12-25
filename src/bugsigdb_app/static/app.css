@@ -500,6 +500,12 @@ section[id] { scroll-margin-top: 120px; }
 .choice.open fieldset, .ask { border: 2px solid var(--pred); background: var(--warn-soft); }
 .choice legend { font-weight: 650; padding: 0 .3rem; }
 .ask { margin-top: .5rem; }
+.conflict { border: 0; border-top: 1px solid var(--line); margin: .5rem 0 0; padding: .5rem 0 0; min-width: 0; }
+.conflict legend { float: left; width: 100%; font-weight: 650; padding: 0; }
+.conflict .opt { clear: left; }
+.opt > span { min-width: 0; overflow-wrap: anywhere; }
+form[aria-busy] { cursor: progress; }
+form[aria-busy] :disabled { opacity: .6; cursor: progress; }
 .ask p { margin: 0 0 .3rem; }
 .opt { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .55rem; padding: .35rem 0; cursor: pointer; }
 .unmatched { color: var(--pred); }

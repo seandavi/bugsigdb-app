@@ -125,6 +125,7 @@ app.include_router(web.router)
 if os.environ.get("CURATION") == "1":  # off on the public site: anyone who can open these pages can publish
     from bugsigdb_app import curate_web
     app.include_router(curate_web.router)
+    app.add_exception_handler(curate_web.SomeoneElse, curate_web.someone_else)
 app.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
 
 

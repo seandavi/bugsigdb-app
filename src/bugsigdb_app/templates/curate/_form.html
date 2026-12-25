@@ -4,21 +4,29 @@
 {% for x in items or [] %}<p class="finding {{ x.level }}"><b>{{ 'Fix' if x.level == 'error' else 'Check' }}:</b> {{ x.message }}</p>{% endfor %}
 {%- endmacro %}
 
-{% macro refused(refusal, since=None, lineage={}) -%}
-{% if refusal %}
+{% macro refused(refusal, since=[], lineage={}, conflicts=[]) -%}
+{% if refusal or conflicts %}
 <div class="notice bad" role="alert" tabindex="-1" data-focus>
-  <p><b>{{ refusal }}</b></p>
-  {% if since is not none %}
-  <p>This was saved in the meantime:</p>
-  {{ change_list(since, lineage) }}
-  <p>Look below at what you typed: it is still here, but <b>not saved</b>. If you save again, it replaces what others saved in the same fields.</p>
-  {% elif caller %}{{ caller() }}{% endif %}
+  <p><b>{{ refusal or 'Another tab changed the same thing. Choose which one to keep.' }}</b></p>
+  {% for c in conflicts %}
+  <fieldset class="conflict"><legend>{{ c.label }}</legend>
+    <input type="hidden" name="conflict" value="{{ c.path }}">
+    <label class="opt"><input type="radio" name="keep.{{ c.path }}" value="mine"> <span>Mine, as below: <b>{{ c.mine }}</b></span></label>
+    <label class="opt"><input type="radio" name="keep.{{ c.path }}" value="theirs"> <span>The other tab’s: <b>{{ c.theirs }}</b></span></label>
+  </fieldset>
+  {% endfor %}
+  {{ caller() if caller }}
 </div>
+{% endif %}
+{% if since %}
+<details class="notice" role="status"><summary>Another tab saved changes here after you opened this page. {{ 'The others are' if conflicts else 'They are' }} in the form below, next to yours.</summary>{{ change_list(since, lineage) }}</details>
 {% endif %}
 {%- endmacro %}
 
+{% macro same_person(who) %}<input type="hidden" name="person" value="{{ who.name }}">{% endmacro %}
+
 {% macro taxon(t, lineage) -%}
-{% if t.tax_id %}{% set x = taxon_name(t.tax_id, lineage) %}<span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% else %}<span class="unmatched">{{ t.name or 'unnamed' }} (no NCBI ID)</span>{% endif %}
+{% if t.tax_id %}{% set x = taxon_name(t.tax_id, lineage) %}<span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% else %}<span class="unmatched">{{ t.name or 'unnamed' }} ({{ 'not decided yet' if t.undecided else 'no NCBI ID' }})</span>{% endif %}
 {%- endmacro %}
 
 {% macro direction(fields, d) -%}

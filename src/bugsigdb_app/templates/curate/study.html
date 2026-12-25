@@ -1,5 +1,5 @@
 {% extends "curate/layout.html" %}
-{% from "curate/_form.html" import refused, facts as factlist, signature, versus, change_list %}
+{% from "curate/_form.html" import refused, same_person, facts as factlist, signature, versus, change_list %}
 {% block title %}{{ (record.fields.title or study.study_id)|striptags }} · Curate{% endblock %}
 {% set here = curate_url(study.study_id) %}
 {% set errors = findings|selectattr('level', 'equalto', 'error')|list %}
@@ -42,16 +42,17 @@
       {% if record.fields.pmid %}<a href="https://pubmed.ncbi.nlm.nih.gov/{{ record.fields.pmid|urlq }}/">PubMed {{ record.fields.pmid }} ↗</a>{% elif record.fields.doi and record.fields.doi.startswith('10.') %}<a href="https://doi.org/{{ record.fields.doi }}">DOI ↗</a>{% endif %}
       <span>Design: {{ shown('design', record.fields.design) or 'not given' }}</span>
       {% if editable %}<a href="{{ here }}/paper">Edit the paper’s details</a>{% endif %}</p>
+    {% if record.fields.quality_control %}<p class="finding warning"><b>Known problems with this paper:</b> {{ shown('quality_control', record.fields.quality_control) }}</p>{% endif %}
   </div>
 </header>
 <div class="wrap card-body curate">
   {% call refused(refusal) %}{% if errors %}<p>They are listed below.</p>{% else %}<p>Look at the study as it is now, then decide again. What you wrote is still in the box.</p>{% endif %}{% endcall %}
-  {% if saved is not none and not refusal %}<div class="notice good" role="status" tabindex="-1" data-focus><p><b>Saved{% if saved %} experiment {{ saved }}{% endif %}.</b> You can leave now and finish later: it is on the <a href="/curate">curation home page</a>.</p></div>{% endif %}
+  {% if saved is not none and not refusal %}<div class="notice good" role="status" tabindex="-1" data-focus><p><b>Saved{% if saved %} experiment {{ saved }}{% endif %}{% if merged %}, together with what another tab had saved{% endif %}.</b> You can leave now and finish later: it is on the <a href="/curate">curation home page</a>.</p></div>{% endif %}
 
   {% if study.overtaken %}
   <div class="notice warn"><p><b>BugSigDB has this study now, or changed it, after this work started.</b>
     {% if study.state == 'published' %}Readers see BugSigDB’s version, not this one. If something in it is still wrong, start a new correction: it begins with what BugSigDB has now.
-    {% else %}If this is approved, readers will still see BugSigDB’s version. First compare the two (if the PMID or DOI is mistyped, fixing it can be enough).{% endif %}
+    {% else %}If this is approved, readers will still see BugSigDB’s version. First compare the two (if the PMID or DOI is mistyped, fixing it can be enough).{% if editable %} If BugSigDB’s is right, <a href="#discard">discard this draft</a>.{% endif %}{% endif %}
     <a href="/study/{{ study.study_id|urlq }}">See the version readers see</a></p></div>
   {% endif %}
 
@@ -65,7 +66,7 @@
   <section class="panel next">
     <h2>{{ 'Published before' if study.overtaken else 'Published' }}</h2>
     <p>{% if not study.overtaken %}<a class="btn primary" href="/study/{{ study.study_id|urlq }}">See it as readers do</a>{% endif %}</p>
-    <form method="post" action="/curate/correct"><p>Something wrong or missing? A correction starts a new draft; this version stays until the correction is approved.</p><button class="btn" name="study_id" value="{{ study.study_id }}">Correct this study</button> <span class="status" role="status" data-status></span></form>
+    <form method="post" action="/curate/correct">{{ same_person(who) }}<p>Something wrong or missing? A correction starts a new draft; this version stays until the correction is approved.</p><button class="btn" name="study_id" value="{{ study.study_id }}">Correct this study</button> <span class="status" role="status" data-status></span></form>
   </section>
   {% elif editable %}
   <section class="panel next">
@@ -82,7 +83,7 @@
     <p>Fix what the reviewer wrote, or explain below why it is right as it is. Then send it again.</p>
     {% else %}<h2>Ready to send to review</h2>{% endif %}
     <form method="post" action="{{ here }}" data-keep="text">
-      <input type="hidden" name="last_event" value="{{ study.last_event or '' }}"><input type="hidden" name="version" value="{{ study.latest_version }}">
+      {{ same_person(who) }}<input type="hidden" name="last_event" value="{{ study.last_event or '' }}"><input type="hidden" name="version" value="{{ version_token(study.versions[-1]) }}">
       <div class="field"><label for="comment">Note to the reviewer <small>optional</small></label><textarea id="comment" name="comment" rows="2">{{ '\n' }}{{ comment }}</textarea></div>
       <button class="btn primary" name="do" value="submit">Send to review</button> <span class="status" role="status" data-status></span>
       <p class="hint">You can’t change it while it is in review.</p>
@@ -101,7 +102,7 @@
 
   {% if changed or changed is not none and study.state == 'submitted' %}
   <section class="panel changes" id="changes">
-    <h2>What changed {% if base_event %}since {{ base_event.actor }} {{ 'sent it back' if base_event.to_state == 'returned' else 'approved it' }}{% else %}from BugSigDB’s version{% endif %}</h2>
+    <h2>What changed {% if base_event %}since {{ base_event.actor }} {{ 'sent it back' if base_event.to_state == 'returned' else 'approved it' }}{% elif base.n == study.upstream_version %}from BugSigDB’s version{% else %}from the published version{% endif %}</h2>
     <p class="hint">Version {{ base.n }} compared with version {{ study.latest_version }}.{% if base_event and base_event.comment %} {{ base_event.actor }} wrote: “{{ base_event.comment }}”{% endif %}</p>
     {{ change_list(changed, lineage, where + groups + facts) }}
   </section>
@@ -121,7 +122,7 @@
   <section class="panel" id="decide">
     <h2>Your decision</h2>
     <form method="post" action="{{ here }}" data-keep="text">
-      <input type="hidden" name="last_event" value="{{ study.last_event or '' }}">
+      {{ same_person(who) }}<input type="hidden" name="last_event" value="{{ study.last_event or '' }}">
       <div class="field"><label for="comment">What {{ study.curator }} should know</label><p class="help" id="comment-help">To send it back, say what is wrong and where, such as “Experiment 1, signature 2: Table 3 says lower, not higher”.</p>
         <textarea id="comment" name="comment" rows="3" aria-describedby="comment-help">{{ '\n' }}{{ comment }}</textarea></div>
       <p class="actions"><button class="btn" name="do" value="return">Send back to {{ study.curator }}</button> <button class="btn primary" name="do" value="approve" data-busy="Publishing. This takes a few seconds…">Approve and publish</button> <span class="status" role="status" data-status></span></p>
@@ -129,11 +130,26 @@
   </section>
   {% endif %}
 
+  {% if editable %}
+  {% set before = study.events|selectattr('from_state', 'equalto', 'submitted')|selectattr('to_state', 'equalto', 'published')|list|last %}
+  <details class="panel danger"><summary>Discard this draft</summary>
+    {% if before %}
+    <p>The study goes back to what was published here on {{ before.at|when }}{{ ', which BugSigDB’s version has replaced for readers' if study.overtaken or not study.published_version }}. The changes in this draft{{ ', listed above,' if changed }} will not be published. The history of the study keeps them, but you can’t go on with them.</p>
+    {% else %}
+    <p>You lose everything in it: {{ record.experiments|length }} experiment{{ 's' if record.experiments|length != 1 }} with {{ record.experiments|map(attribute='signatures')|sum(start=[])|length }} signatures, all {{ study.latest_version }} saved version{{ 's' if study.latest_version != 1 }}{{ ', and the comments' if study.events }}. <b>This can’t be undone.</b>{% if study.upstream_version %} BugSigDB’s own study stays as it is.{% endif %}</p>
+    {% endif %}
+    <form method="post" action="{{ here }}" id="discard">
+      {{ same_person(who) }}<input type="hidden" name="last_event" value="{{ study.last_event or '' }}"><input type="hidden" name="version" value="{{ version_token(study.versions[-1]) }}">
+      <button class="btn" name="do" value="discard">Yes, discard this draft</button> <span class="status" role="status" data-status></span>
+    </form>
+  </details>
+  {% endif %}
+
   <details class="panel"><summary>History and comments</summary>
     <ol class="history">{% for h in history(study) %}<li><b>{{ h.who }}</b> {{ h.what }} <small>{{ h.at|when }}</small>{% if h.comment %}<blockquote>{{ h.comment }}</blockquote>{% endif %}</li>{% endfor %}</ol>
     {% if not can_review %}
     <form method="post" action="{{ here }}">
-      <input type="hidden" name="last_event" value="{{ study.last_event or '' }}">
+      {{ same_person(who) }}<input type="hidden" name="last_event" value="{{ study.last_event or '' }}">
       <div class="field"><label for="remark">Add a comment</label><textarea id="remark" name="comment" rows="2"></textarea></div>
       <button class="btn" name="do" value="comment">Comment</button> <span class="status" role="status" data-status></span>
     </form>

@@ -32,6 +32,7 @@ function picker(root) {
     if (i >= 0) { input.setAttribute("aria-activedescendant", list.children[i].id); list.children[i].scrollIntoView({ block: "nearest" }); }
   };
   const take = (o) => {
+    if (input.disabled) return;
     if ("single" in root.dataset) picked.replaceChildren();
     const same = [...picked.querySelectorAll("input")].find((x) => x.value.split("|")[0] === o.value.split("|")[0] && !x.value.startsWith("|"));
     if (same) same.checked = true;
@@ -39,7 +40,7 @@ function picker(root) {
       const box = el("input");
       Object.assign(box, { type: "checkbox", name: root.dataset.picker, value: o.value, checked: true });
       const label = el("label"), li = el("li");
-      label.append(box, " ", el("span", ITALIC.includes(o.note) ? "tax it" : "", o.label), " ", el("small", "", o.note || ""));
+      label.append(box, " ", el("span", ITALIC.includes(o.note) ? "tax it" : "", o.label), " ", el("small", "", [o.note, o.apart].filter(Boolean).join(", ")));
       li.append(label);
       picked.append(li);
     }
@@ -58,7 +59,7 @@ function picker(root) {
       const name = el("span", "lbl");
       name.append(el("span", ITALIC.includes(o.note) ? "it" : "", o.label));
       if (o.matched) name.append(el("small", "", " also called " + o.matched));
-      li.append(name, " ", el("span", "n", [o.note, o.n ? `${o.n.toLocaleString()} use${o.n === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")));
+      li.append(name, " ", el("span", "n", [o.note, o.apart, o.n ? `${o.n.toLocaleString()} use${o.n === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")));
       li.addEventListener("mousedown", (e) => { e.preventDefault(); take(o); });
       return li;
     }));
@@ -69,6 +70,7 @@ function picker(root) {
     mark(found.length && q ? 0 : -1);
   };
   const search = async () => {
+    clearTimeout(timer);
     const q = input.value.trim(), mine = ++seq;
     if (known) {
       const low = q.toLowerCase(), hits = known.filter((o) => o.label.toLowerCase().includes(low));
@@ -90,6 +92,7 @@ function picker(root) {
   input.addEventListener("input", () => {
     clearTimeout(timer);
     seq++;
+    close();  // what it offers is for the text before
     if (known) search(); else if (input.value) timer = setTimeout(search, 150); else { problem.textContent = ""; close(); }
   });
   input.addEventListener("focus", () => { if (known && !input.value) search(); });
@@ -108,16 +111,22 @@ function picker(root) {
 
 // --- keep what was typed until it is saved ---
 let dirty = false;
-const backupKey = (form) => `curate ${document.querySelector("[data-who]")?.dataset.who} ${form.getAttribute("action")}`;
+// whose it is, the page it is for (`next` in the form that offers to go on as someone else), and for a new study which paper
+const backupKey = ({ elements: e, attributes: a }) => ["curate", e.person?.value, e.next?.value || a.action.value, e.paper?.value].join(" ");
 const content = (form) => { const b = body(form); b.delete("version"); b.delete("last_event"); return b.toString(); };
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v) { try { v ? localStorage.setItem(k, JSON.stringify(v)) : localStorage.removeItem(k); } catch { /* full or blocked: the page still warns before leaving */ } },
 };
 
+// not while it is locked: its fields have no values then
+function backup(form) {
+  if (form.isConnected && !form.dataset.sending) store.set(backupKey(form), { at: Date.now(), version: form.elements.version?.value, content: content(form) });
+}
+
 function keep(form) {
   const key = backupKey(form), old = store.get(key);
-  const save = () => form.isConnected && store.set(key, { at: Date.now(), version: form.elements.version?.value, content: content(form) });
+  const save = () => backup(form);
   if (dirty) save();  // the same form again, not saved: the answer to a question, or a refusal
   else if (old && old.content !== content(form)) {
     const bar = el("div", "notice warn"), yes = el("button", "btn", "Bring it back"), no = el("button", "btn", "Throw it away");
@@ -151,27 +160,43 @@ addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 // --- send forms ---
 const say = (form, text) => { const s = form.querySelector("[data-status]"); if (s) s.textContent = text; };
 
+// The form is locked meanwhile, since the answer replaces it; without an answer it is as it was.
 async function send(form, data, busy = "Working…") {
   if (form.dataset.sending) return;
+  if (dirty && "keep" in form.dataset) backup(form);
+  const key = backupKey(form), focused = document.activeElement, locked = [...form.elements].filter((x) => !x.disabled);
   form.dataset.sending = "1";
+  form.setAttribute("aria-busy", "true");
+  for (const x of locked) x.disabled = true;
   say(form, busy);
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);
   let res, html;
   try {
-    res = await fetch(form.getAttribute("action"), { method: "POST", body: data });
+    res = await fetch(form.getAttribute("action"), { method: "POST", body: data, signal: stop.signal });
     html = await res.text();
   } catch {
-    return say(form, "No connection. Nothing you typed is lost: try again when you are back online.");
-  } finally { delete form.dataset.sending; }
+    return say(form, stop.signal.aborted ? "No answer after a minute. What you typed is still here: try again."
+      : "No connection. Nothing you typed is lost: try again when you are back online.");
+  } finally {
+    clearTimeout(timer);
+    delete form.dataset.sending;
+    form.removeAttribute("aria-busy");
+    for (const x of locked) x.disabled = false;
+    focused?.focus({ preventScroll: true });
+  }
   if (!res.headers.get("content-type")?.startsWith("text/html")) {
     let why = "Something went wrong on the server. What you typed is still here: try again.";
     try { why = JSON.parse(html).detail || why; } catch { /* not for people */ }
     return say(form, why);
   }
-  if (res.redirected) { dirty = false; store.set(backupKey(form), null); }  // done: the answer is another page
   const page = new DOMParser().parseFromString(html, "text/html");
+  // done if the answer is another page; going on as someone else is a redirect too, but it can lead to the same form
+  const done = res.redirected && ![...page.querySelectorAll("[data-keep]")].some((f) => backupKey(f) === key);
+  if (done) store.set(key, null);
+  if (done || res.redirected && !form.elements.next) dirty = false;
   document.title = page.title;
   document.querySelector("main").replaceWith(page.querySelector("main"));
-  if (res.redirected) history.pushState(null, "", res.url);
+  if (done) history.pushState(null, "", res.url);
   start();
   const first = document.querySelector("main [data-focus]");
   if (first) { first.focus({ preventScroll: true }); first.scrollIntoView({ block: "center" }); } else scrollTo(0, 0);

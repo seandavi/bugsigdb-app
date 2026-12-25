@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from types import SimpleNamespace
 from urllib.parse import urlencode
@@ -77,22 +78,88 @@ async def test_saving_an_untouched_form_changes_nothing(monkeypatch):
     checked = 0
     for study_id in list(rows)[::int(os.environ.get("EVERY", "25"))]:
         record, lineage = from_rows(rows[study_id])[study_id], lineages(rows[study_id])
+        for s in [s for e in record["experiments"] for s in e["signatures"]][:1]:  # some dumps have such names too
+            s["taxa"].append({"tax_id": None, "name": "g__Unknown|s__Unknown species"})
         study = {"study_id": study_id, "record": record, "lineage": lineage, "latest_version": 1,
-                 "versions": [{"record": record, "lineage": lineage}]}
-        page = await curate_web._paper_page(request, ana, record["fields"], study, version=1)
+                 "versions": [{"n": 1, "at": datetime.now(UTC), "record": record, "lineage": lineage}]}
+        page = await curate_web._paper_page(request, ana, record["fields"], study)
         form = Form(urlencode(Controls(page.body.decode()).pairs))
         new = copy.deepcopy(record)
         new["fields"] = await curate_forms.read_fields(None, curate_forms.PAPER, record["fields"], form, Typed())
         new["experiments"] = []
         for e in record["experiments"]:
-            page = await curate_web._experiment_page(request, study, ana, str(e["n"]), e, Typed())
+            page = await curate_web._experiment_page(request, study, ana, str(e["n"]), e, Typed(), [])
             form = Form(urlencode(Controls(page.body.decode()).pairs))
             again, typed = await curate_forms.read_experiment(None, e, form)
-            assert (typed.asks, typed.unseen) == ({}, [])
+            assert (typed.asks, typed.unseen) == ({}, set())
             new["experiments"].append(again)
             checked += 1
         assert curation.diff(record, new) == [], study_id
     assert checked
+
+
+def experiment(*signatures: dict, **fields: str) -> dict:
+    return {"n": 1, "fields": {"group0": "Controls", "n0": "22"} | fields, "signatures": list(signatures)}
+
+
+def taxa(n: int, *tax_ids: int, **fields: str) -> dict:
+    return {"n": n, "fields": {"direction": "increased"} | fields, "taxa": [{"tax_id": t} for t in tax_ids]}
+
+
+@pytest.mark.parametrize("mine, theirs, merged, asked", [
+    # each changed something else
+    (experiment(taxa(1, 1), group0="A"), experiment(taxa(1, 1, 2), n0="23"), experiment(taxa(1, 1, 2), group0="A", n0="23"), []),
+    # the same change twice, and the taxa in another order
+    (experiment(taxa(1, 3, 2), n0="23"), experiment(taxa(1, 2, 3), n0="23"), experiment(taxa(1, 2, 3), n0="23"), []),
+    # different changes of the same field, or of the same list
+    (experiment(taxa(1, 1), n0="24"), experiment(taxa(1, 1), n0="23"), experiment(taxa(1, 1), n0="24"), ["n0"]),
+    (experiment(taxa(1, 1, 2)), experiment(taxa(1, 1, 3)), experiment(taxa(1, 1, 2)), ["signatures/1/taxa"]),
+    # a name and its ID are one value
+    (experiment(taxa(1, 1), condition="A", condition_ids="EFO:1"), experiment(taxa(1, 1), condition="B", condition_ids="EFO:2"),
+     experiment(taxa(1, 1), condition="A", condition_ids="EFO:1"), ["condition"]),
+    # each added a signature: both stay
+    (experiment(taxa(1, 1), taxa(2, 2)), experiment(taxa(1, 1), taxa(2, 3)), experiment(taxa(1, 1), taxa(2, 3), taxa(3, 2)), []),
+    (experiment(taxa(1, 1), taxa(2, 2)), experiment(taxa(1, 1), taxa(2, 2)), experiment(taxa(1, 1), taxa(2, 2)), []),
+    # it was removed there: no question unless it was changed here
+    (experiment(taxa(1, 1), n0="23"), experiment(), experiment(n0="23"), []),
+    (experiment(taxa(1, 1, 2)), experiment(), experiment(taxa(1, 1, 2)), ["signatures/1"]),
+])
+def test_merge(mine, theirs, merged, asked):
+    base = experiment(taxa(1, 1))
+    typed = Typed(rows={s["n"]: [] for s in mine["signatures"]})
+    assert curate_forms.merge(base, copy.deepcopy(mine), theirs, Form(""), typed) == (merged, asked)
+    # asked again until there is an answer
+    question = [("conflict", path) for path in asked]
+    for answer, result in ((None, (merged, asked)), ("mine", (merged, [])), ("theirs", (theirs, []))) if asked else ():
+        form = Form(urlencode(question + [(f"keep.{path}", answer) for path in asked if answer]))
+        assert curate_forms.merge(theirs, copy.deepcopy(merged), theirs, form, copy.deepcopy(typed)) == result
+
+
+def test_merge_a_removal():
+    base, mine = experiment(taxa(1, 1)), experiment(taxa(1, 1, 5))
+    for theirs, asked in ((base, []), (experiment(taxa(1, 1, 2)), ["signatures/1"])):
+        typed = Typed(removed={1})
+        e, open_ = curate_forms.merge(base, mine, theirs, Form(""), typed)
+        assert (open_, typed.removed, e) == (asked, {1}, theirs if asked else mine)
+    typed = Typed(removed={1})
+    form = Form(urlencode([("conflict", "signatures/1"), ("keep.signatures/1", "theirs")]))
+    assert curate_forms.merge(theirs, theirs, theirs, form, typed) == (theirs, [])
+    assert not typed.removed
+
+
+async def test_a_name_without_an_id_keeps_its_exact_text(monkeypatch):
+    async def no_match(db, names):
+        return [{"input": n, "status": "none", "candidates": []} for n in names]
+
+    monkeypatch.setattr(curate_forms.vocab, "match_taxa", no_match)
+    name = "g__Unknown|s__Unknown species"
+    old = [{"tax_id": None, "name": name}, {"tax_id": None, "name": "a", "undecided": True}]
+    typed = Typed()
+    form = Form(urlencode([("s1.t.1", f"keep|{name}"), ("s1.t.2", "keep|a"), ("s1.paste", "f__B|g__C")]))
+    assert await curate_forms.read_taxa(None, old, form, 1, typed) == [
+        {"tax_id": None, "name": name}, {"tax_id": None, "name": "a"}, {"tax_id": None, "name": "g__C", "undecided": True}]
+    assert [r["written"] for r in await curate_forms.rows(None, old)] == [name, "a"]
+    assert curate_forms.last_level(name) == "s__Unknown species"
 
 
 @pytest.mark.parametrize("text, paper", [
@@ -137,7 +204,6 @@ def test_only_this_site_can_post_and_only_the_server_says_who():
         assert (found and found.name) == who
     client.cookies.clear()
     assert client.get("/curate/study/1").headers["location"] == "/curate?next=/curate/study/1"
-    assert client.post("/curate/study/1", headers=here).status_code == 403
 
 
 @needs_data

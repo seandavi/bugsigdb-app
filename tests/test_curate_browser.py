@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import asyncpg
 import pytest
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
 from test_curation import load, upstream
 from test_vocab import build_vocab, execute, new_database
 
@@ -27,7 +27,7 @@ from bugsigdb_app import papers
 
 PAPERS = {p: {"pmid": p, "doi": f"10.1234/{p}", "title": f"An invented paper about asthma, number {p}",
               "authors": "Nobody A., Noone B.C.", "journal": "Journal of invented results", "year": "2026", "keywords": None}
-          for p in ("90000001", "90000002", "90000003", "90000004", "90000005")}
+          for p in map(str, range(90000001, 90000030)) if p != "90000009"}
 
 async def lookup(paper):
     if paper.get("pmid") == "90000009":
@@ -137,6 +137,18 @@ def save(page: Page) -> None:
     page.get_by_role("button", name="Save experiment").click()
 
 
+def draft(page: Page, pmid: str) -> None:
+    """A study with one complete experiment."""
+    start(page, pmid)
+    add_experiment(page, lower="g__Nitrospira")  # without the g__, a class was called that too: a question
+    save(page)
+    expect(page.get_by_text("Saved experiment 1")).to_be_visible()
+
+
+def signature(page: Page, n: int) -> Locator:
+    return page.get_by_role("group", name=f"Signature {n}", exact=True)
+
+
 def test_the_charter_tasks(site, browser):
     ana, rita = as_person(browser, site, "Ana"), as_person(browser, site, "Rita")
 
@@ -219,15 +231,40 @@ def test_pasted_names_that_need_a_choice(site, browser):
     tally = one.locator(".tally")
     expect(tally).to_contain_text("4 of 6 still need your choice")
     one.get_by_role("group", name="Faecalibacterum").get_by_label("Faecalibacterium genus").check()
-    one.get_by_role("group", name="Bacillus").get_by_label("Bacillus genus").first.check()
+    # two genera of this name: the bacteria, and stick insects
+    bacillus = one.get_by_role("group", name="Bacillus")
+    expect(bacillus.locator(".opt small")).to_contain_text(
+        ["genus, Bacillota, bacteria, NCBI ID 1386", "genus, Arthropoda, animals, NCBI ID 55087"])
+    bacillus.get_by_label("Bacillus genus, Bacillota, bacteria").check()
+    odd = one.get_by_role("group", name="No such thing at all")
+    expect(odd.get_by_label("Decide later")).to_be_checked()
     one.get_by_role("group", name="“Taxon”").get_by_label("Leave it out").check()
     expect(one.get_by_role("group", name="Nitrospira").get_by_label("Nitrospira genus")).to_be_checked()
     expect(one.get_by_role("checkbox", name="Faecalibacterium prausnitzii")).to_be_checked()  # 999 was merged into it
     save(page)
-    # a name nobody knows is kept, and marked
-    expect(page.locator("#experiment-1").get_by_text("No such thing at all (no NCBI ID)")).to_be_visible()
-    expect(page.locator("#experiment-1 .names").first.locator("li")).to_have_count(5)
+    # an undecided name can be saved, but not sent to review
+    shown = page.locator("#experiment-1")
+    expect(shown.get_by_text("No such thing at all (not decided yet)")).to_be_visible()
+    expect(shown.locator(".names").first.locator("li")).to_have_count(5)
+    expect(page.get_by_text("1 pasted name is not decided yet")).to_be_visible()
+    expect(page.get_by_role("button", name="Send to review")).not_to_be_visible()
+    # keeping it is a choice
+    page.get_by_role("link", name="Edit experiment 1").click()
+    expect(tally).to_contain_text("1 of 5 still needs your choice")
+    odd.get_by_label("Keep the name: it has no NCBI ID").check()
+    save(page)
+    expect(shown.get_by_text("No such thing at all (no NCBI ID)")).to_be_visible()
     expect(page.get_by_text("Some taxa have no NCBI ID")).to_be_visible()
+    page.get_by_role("link", name="Edit experiment 1").click()
+    expect(odd.get_by_label("Keep the name: it has no NCBI ID")).to_be_checked()
+    expect(tally).to_contain_text("4 of 5 are matched to NCBI’s taxonomy, 1 kept without an ID")
+    # the picker tells namesakes apart too
+    box = one.get_by_label("Or add one taxon")
+    box.fill("bacillus")
+    expect(page.get_by_role("option").filter(has_text="Arthropoda, animals")).to_be_visible()
+    page.get_by_role("link", name="Leave without saving").click()
+    page.get_by_role("button", name="Send to review").click()
+    expect(page.get_by_role("heading", name="Waiting for review")).to_be_visible()
 
 
 def test_the_term_picker_by_keyboard(site, browser):
@@ -279,21 +316,296 @@ def test_nothing_typed_is_lost(site, browser):
     expect(page.get_by_label("asthma EFO:0000001")).to_be_checked()
     save(page)
     expect(page.get_by_role("status").filter(has_text="Saved experiment 1")).to_be_visible()
-    # another tab saves first
-    page.goto("/curate/study/90000004/experiment/1")
+
+
+def two_tabs(page: Page, pmid: str) -> tuple[Page, Page]:
     other = page.context.new_page()
-    other.goto("/curate/study/90000004/experiment/1")
-    other.get_by_label("Number of subjects in group 0").fill("23")
-    save(other)
-    expect(other.get_by_text("Saved experiment 1")).to_be_visible()
-    page.get_by_label("Group 1: the group of interest").fill("Patients")
+    for tab in (page, other):
+        tab.goto(f"/curate/study/{pmid}/experiment/1")
+    return page, other
+
+
+def test_two_tabs_that_change_different_things(site, browser):
+    page = as_person(browser, site, "Ana")
+    draft(page, "90000006")
+    a, b = two_tabs(page, "90000006")
+    b.get_by_label("Number of subjects in group 0").fill("23")
+    signature(b, 1).get_by_label("Or add one taxon").fill("853")
+    b.get_by_role("button", name="Add another signature").click()
+    signature(b, 3).get_by_label("Where in the paper").fill("Table 9")
+    save(b)
+    expect(b.get_by_text("Saved experiment 1")).to_be_visible()
+
+    a.get_by_label("Group 1: the group of interest").fill("Patients")
+    a.get_by_role("button", name="Add another signature").click()  # shows what the other tab did, and asks nothing
+    expect(a.get_by_label("Number of subjects in group 0")).to_have_value("23")
+    expect(a.get_by_label("Group 1: the group of interest")).to_have_value("Patients")
+    expect(a.get_by_text("Another tab saved changes here")).to_be_visible()
+    expect(a.get_by_role("alert")).not_to_be_visible()
+    signature(a, 4).get_by_label("Where in the paper").fill("Table 4")
+    save(a)
+    expect(a.get_by_text("Saved experiment 1")).to_be_visible()
+    one = a.locator("#experiment-1")
+    expect(one.locator("summary")).to_contain_text("Patients n=20 vs Controls n=23")
+    expect(one.locator(".sigblock")).to_have_count(4)
+    expect(one.locator(".sigblock").first).to_contain_text("Faecalibacterium prausnitzii")
+    # and without a stop on the way
+    a, b = two_tabs(a, "90000006")
+    b.get_by_label("Number of subjects in group 0").fill("24")
+    save(b)
+    expect(b.get_by_text("Saved experiment 1")).to_be_visible()
+    a.get_by_label("Group 1: the group of interest").fill("Cases")
+    save(a)
+    expect(a.get_by_text("Saved experiment 1, together with what another tab had saved")).to_be_visible()
+    expect(a.locator("#experiment-1 summary")).to_contain_text("Cases n=20 vs Controls n=24")
+    # the paper too
+    a.goto("/curate/study/90000006/paper")
+    b.goto("/curate/study/90000006/paper")
+    for tab, label, text in ((b, "Journal", "Journal B"), (a, "Year", "2025")):
+        tab.get_by_text("Correct the citation").click()
+        tab.get_by_label(label, exact=True).fill(text)
+        tab.get_by_role("button", name="Save the paper").click()
+        expect(tab.locator(".notice.good")).to_contain_text("Saved")
+    expect(a.locator(".taxon-ids")).to_contain_text("Journal B 2025")
+
+
+def test_two_tabs_of_which_one_removes_the_experiment(site, browser):
+    page = as_person(browser, site, "Ana")
+    draft(page, "90000021")
+    a, b = two_tabs(page, "90000021")
+    a.get_by_label("Number of subjects in group 0").fill("23")
+    save(a)
+    expect(a.get_by_text("Saved experiment 1")).to_be_visible()
+    b.get_by_text("Remove this experiment").click()
+    b.get_by_role("button", name="Yes, remove experiment 1").click()
+    expect(b.get_by_role("alert")).to_contain_text("Not removed yet: experiment 1 was changed in another tab")
+    expect(b.get_by_label("Number of subjects in group 0")).to_have_value("23")
+    a.goto("/curate/study/90000021/experiment/1")
+    b.get_by_text("Remove this experiment").click()
+    b.get_by_role("button", name="Yes, remove experiment 1").click()
+    expect(b.get_by_role("link", name="Add the first experiment")).to_be_visible()
+    a.get_by_label("Group 1: the group of interest").fill("Patients")
+    save(a)
+    expect(a.get_by_role("alert")).to_contain_text("Experiment 1 was removed in another tab")
+    save(a)
+    expect(a.locator("#experiment-1 summary")).to_contain_text("Patients n=20 vs Controls n=23")
+    expect(a.locator(".sigblock")).to_have_count(2)
+
+
+@pytest.mark.parametrize("script", [True, False])
+def test_two_tabs_that_change_the_same_thing(site, browser, script):
+    pmid = "90000007" if script else "90000008"
+    draft(as_person(browser, site, "Ana"), pmid)
+    a, b = two_tabs(as_person(browser, site, "Ana", java_script_enabled=script), pmid)
+    for tab, group0, taxon, source in ((b, "Healthy", "853", "Table 2"), (a, "Reference", "1386", "Table 1")):
+        tab.get_by_label("Group 0: the reference").fill(group0)
+        signature(tab, 1).get_by_label("Paste a list").fill(taxon)
+        signature(tab, 1).get_by_label("Where in the paper").fill(source)
+        save(tab)
+    expect(b.get_by_text("Saved experiment 1")).to_be_visible()
+    alert = a.get_by_role("alert")
+    expect(alert).to_contain_text("Not saved yet: another tab changed the same thing")
+    expect(alert.locator("legend")).to_have_text(["Group 0: the reference", "Signature 1, taxa"])
+    expect(signature(a, 1).get_by_label("Where in the paper")).to_have_value("Table 2")  # not touched in tab a
+    save(a)  # without an answer it asks again
+    group0, taxa = alert.get_by_role("group").all()
+    expect(taxa).to_contain_text("Mine, as below: 2 taxa, with Bacillus")
+    expect(taxa).to_contain_text("The other tab’s: 2 taxa, with Faecalibacterium prausnitzii")
+    group0.get_by_label("Mine, as below: Reference").check()
+    taxa.get_by_label("The other tab’s").check()
+    save(a)
+    expect(a.get_by_text("Saved experiment 1")).to_be_visible()
+    one = a.locator("#experiment-1")
+    expect(one.locator("summary")).to_contain_text("vs Reference")
+    expect(one.locator(".names").first.locator("li")).to_have_text(["Faecalibacterium", "Faecalibacterium prausnitzii"])
+
+
+@pytest.mark.parametrize("script", [True, False])
+def test_a_page_opened_as_someone_else(site, browser, script):
+    pmid = "90000010" if script else "90000011"
+    ana = as_person(browser, site, "Ana")
+    draft(ana, pmid)
+    ana.get_by_role("button", name="Send to review").click()
+    expect(ana.get_by_role("heading", name="Waiting for review")).to_be_visible()
+
+    rita = as_person(browser, site, "Rita", java_script_enabled=script)
+    rita.goto(f"/curate/study/{pmid}")
+    rita.get_by_label("What Ana should know").fill("Well done.\nThank you")
+    other = rita.context.new_page()
+    other.goto("/curate?next=/curate")
+    other.get_by_role("button", name="Rex").click()
+    expect(other.get_by_text("You are Rex")).to_be_visible()
+
+    rita.get_by_role("button", name="Approve and publish").click()
+    expect(rita.get_by_role("alert")).to_contain_text("Nothing was done: you opened that page as Rita, and now you are Rex")
+    expect(rita.get_by_label("Your comment")).to_have_value("Well done.\nThank you")
+    other.goto(f"/curate/study/{pmid}")
+    expect(other.get_by_role("heading", name="Waiting for review")).to_be_visible()
+    rita.context.clear_cookies()  # and nobody at all is the same
+    rita.get_by_role("button", name="Be Rita again and go on").click()
+    expect(rita.get_by_role("link", name="See it as readers do")).to_be_visible()
+    rita.get_by_text("History and comments").click()
+    expect(rita.locator(".history li").first).to_contain_text("Rita approved and published it")
+    expect(rita.locator(".history li").first).to_contain_text("Well done.")
+    expect(rita.get_by_text("You are Rita")).to_be_visible()
+
+
+def test_a_long_form_sent_as_someone_else_keeps_everything(site, browser):
+    ana = as_person(browser, site, "Ana")
+    start(ana, "90000012")
+    add_experiment(ana, higher="Faecalibacterium\nNo such thing")
+    ana.context.clear_cookies()
+    save(ana)
+    expect(ana.get_by_role("alert")).to_contain_text("you opened that page as Ana, and now you are nobody")
+    ana.get_by_role("button", name="Be Ana again and go on").click()
+    expect(ana.get_by_role("alert")).to_contain_text("look at how the names you pasted were matched")
+    # the form again, not the end of it: what was typed is still kept in the browser
+    assert ana.evaluate("localStorage.getItem('curate Ana /curate/study/90000012/experiment/new ')")
+    save(ana)
+    expect(ana.get_by_text("Saved experiment 1")).to_be_visible()
+    assert not ana.evaluate("localStorage.getItem('curate Ana /curate/study/90000012/experiment/new ')")
+
+
+def test_the_form_is_locked_while_it_is_sent(site, browser):
+    page = as_person(browser, site, "Ana")
+    draft(page, "90000013")
+    page.clock.install()
+    page.goto("/curate/study/90000013/experiment/1")
+    held: list[Route] = []
+    page.route("**/experiment/1", lambda route: held.append(route) if route.request.method == "POST" else route.continue_())
+    definition = page.get_by_label("What puts a subject in group 1")
+    match = signature(page, 1).get_by_role("button", name="Match these names")
+
+    def send() -> None:
+        held.clear()
+        with page.expect_request("**/experiment/1"):
+            match.click()
+        expect(definition).to_be_disabled()
+        expect(page.locator(".savebar")).to_contain_text("Working…")
+        page.clock.run_for(1000)  # the copy in the browser is not replaced by one of a locked form, which has no values
+        assert "Diagnosed+by" in page.evaluate("localStorage.getItem('curate Ana /curate/study/90000013/experiment/1 ')")
+
+    signature(page, 1).get_by_label("Paste a list").fill("853")
+    definition.press_sequentially("Diagnosed by")
+    send()
+    held[0].abort()
+    expect(page.locator(".savebar")).to_contain_text("No connection. Nothing you typed is lost")
+    expect(definition).to_be_enabled()
+    expect(definition).to_have_value("Diagnosed by")
+    send()
+    page.clock.run_for(60000)
+    expect(page.locator(".savebar")).to_contain_text("No answer after a minute. What you typed is still here")
+    expect(signature(page, 1).get_by_label("Paste a list")).to_have_value("853")
+    definition.press_sequentially(" a doctor")
+    send()
+    held[0].continue_()
+    expect(page.get_by_label("Faecalibacterium prausnitzii")).to_be_checked()
+    expect(definition).to_be_enabled()
+    expect(definition).to_have_value("Diagnosed by a doctor")
+
+
+def test_saving_again_when_the_answer_got_lost_adds_nothing_twice(site, browser):
+    page = as_person(browser, site, "Ana")
+    start(page, "90000014")
+    add_experiment(page, lower="g__Nitrospira")
+
+    def lose(route: Route) -> None:
+        route.fetch(max_redirects=0)
+        route.abort()
+
+    page.route("**/experiment/new", lose, times=1)
     save(page)
-    alert = page.get_by_role("alert")
-    expect(alert).to_contain_text("now at version 3; you have version 2 open")
-    expect(alert.locator("ins")).to_have_text("23")
-    expect(page.get_by_label("Group 1: the group of interest")).to_have_value("Patients")
+    expect(page.locator(".savebar")).to_contain_text("No connection")
     save(page)
-    expect(page.locator("#experiment-1").get_by_text("Higher in Patients than in Controls")).to_be_visible()
+    expect(page.get_by_text("Saved experiment 1")).to_be_visible()
+    expect(page.locator(".exp")).to_have_count(1)
+
+
+def test_lost_typing_comes_back_on_its_own_paper(site, browser):
+    page = as_person(browser, site, "Ana")
+    title = page.get_by_label("Title")
+    for pmid in ("90000015", "90000016"):
+        page.goto(f"/curate/new?paper={pmid}")
+        expect(page.get_by_role("button", name="Bring it back")).not_to_be_visible()
+        page.get_by_text("Correct the citation").click()
+        title.fill(f"Typed for {pmid}")
+        page.wait_for_timeout(600)
+    for pmid in ("90000015", "90000016"):
+        page.goto(f"/curate/new?paper={pmid}")
+        page.get_by_role("button", name="Bring it back").click()
+        expect(title).to_have_value(f"Typed for {pmid}")
+        expect(page.get_by_label("PMID")).to_have_value(pmid)
+
+
+def test_enter_never_picks_what_the_text_before_offered(site, browser):
+    page = as_person(browser, site, "Ana")
+    draft(page, "90000017")
+    page.get_by_role("link", name="Edit experiment 1").click()
+    one = signature(page, 1)
+    box = one.get_by_label("Or add one taxon")
+    box.fill("Faecalibacterium")
+    options = page.locator(".suggest").get_by_role("option")
+    expect(options.first).to_contain_text("Faecalibacterium")
+    held: list[Route] = []
+    page.route("**/curate/find?*", held.append)
+    box.fill("Nitrospira")
+    page.keyboard.press("Enter")
+    expect(box).to_have_value("Nitrospira")
+    expect(options).to_have_count(0)
+    page.wait_for_timeout(300)
+    for route in held:
+        route.continue_()
+    expect(options.first).to_contain_text("Nitrospira")
+    page.keyboard.press("Enter")
+    expect(one.get_by_role("checkbox", name="Nitrospiria class")).to_be_checked()
+
+
+def test_a_signature_to_remove_stays_until_the_save(site, browser):
+    page = as_person(browser, site, "Ana")
+    draft(page, "90000018")
+    page.get_by_role("link", name="Edit experiment 1").click()
+    signature(page, 1).get_by_label("Remove this signature when I save").check()
+    signature(page, 2).get_by_label("Paste a list").fill("853")
+    signature(page, 2).get_by_role("button", name="Match these names").click()
+    expect(signature(page, 2).get_by_label("Faecalibacterium prausnitzii")).to_be_checked()
+    expect(signature(page, 1).get_by_label("Remove this signature when I save")).to_be_checked()
+    save(page)
+    expect(page.get_by_text("Saved experiment 1")).to_be_visible()
+    expect(page.locator(".sigblock")).to_have_count(1)
+    expect(page.locator(".sigblock")).to_contain_text("Signature 2")
+
+
+def test_a_reviewer_sees_that_a_new_paper_was_retracted(site, browser):
+    ana = as_person(browser, site, "Ana")
+    draft(ana, "90000019")
+    ana.get_by_role("link", name="Edit the paper’s details").click()
+    ana.get_by_text("Known problems with this paper").first.click()
+    pick(ana, "Known problems with this paper", "retracted")
+    ana.get_by_role("button", name="Save the paper").click()
+    ana.get_by_role("button", name="Send to review").click()
+    expect(ana.get_by_role("heading", name="Waiting for review")).to_be_visible()
+    rita = as_person(browser, site, "Rita")
+    rita.goto("/curate/study/90000019")
+    expect(rita.get_by_text("Known problems with this paper: Retracted paper")).to_be_visible()
+
+
+def test_discarding_a_draft(site, browser):
+    page = as_person(browser, site, "Ana")
+    draft(page, "90000020")
+    old_tab = page.context.new_page()
+    old_tab.goto("/curate/study/90000020/experiment/1")
+    page.get_by_text("Discard this draft", exact=True).click()
+    expect(page.get_by_text("You lose everything in it: 1 experiment with 2 signatures, all 2 saved versions")).to_be_visible()
+    page.get_by_role("button", name="Yes, discard this draft").click()
+    expect(page.get_by_text("The draft of 90000020 was discarded")).to_be_visible()
+    expect(page.get_by_role("link", name="number 90000020")).not_to_be_visible()
+    # a tab with the discarded draft can't overwrite a new one that happens to have the same version number
+    draft(page, "90000020")
+    old_tab.get_by_label("Group 0: the reference").fill("Old")
+    save(old_tab)
+    expect(old_tab.get_by_role("alert")).to_contain_text("This draft was discarded and started again")
+    page.reload()
+    expect(page.locator("#experiment-1 summary")).to_contain_text("vs Controls")
 
 
 def test_without_script(site, browser):

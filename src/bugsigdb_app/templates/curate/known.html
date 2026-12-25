@@ -1,5 +1,5 @@
 {% extends "curate/layout.html" %}
-{% from "curate/_form.html" import refused %}
+{% from "curate/_form.html" import refused, same_person %}
 {% block title %}Already here · BugSigDB Explorer{% endblock %}
 {% block content %}
 <div class="wrap page curate">
@@ -16,7 +16,7 @@
   <section class="panel">
     {% if upstream %}<p><b>{{ (upstream.title or study_id)|rich }}</b><br><span class="muted">{{ upstream.authors|authors_short }} {{ upstream.journal or '' }} {{ upstream.year or '' }}</span></p>
     <p><a href="/study/{{ study_id|urlq }}">See what BugSigDB says about it</a>. If something is wrong or missing, you can correct it: you get a copy to change, and a reviewer checks it before it shows here.</p>{% endif %}
-    <form method="post" action="/curate/correct" class="actions"><button class="btn primary" name="study_id" value="{{ study_id }}">Correct this study</button> <a href="/curate">Start with another paper</a> <span class="status" role="status" data-status></span></form>
+    <form method="post" action="/curate/correct" class="actions">{{ same_person(who) }}<button class="btn primary" name="study_id" value="{{ study_id }}">Correct this study</button> <a href="/curate">Start with another paper</a> <span class="status" role="status" data-status></span></form>
   </section>
   {% endif %}
 </div>

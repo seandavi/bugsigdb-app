@@ -26,8 +26,9 @@
     </form>
   </section>
   {% else %}
+  {% if discarded %}<div class="notice good" role="status" tabindex="-1" data-focus><p><b>The draft of {{ discarded }} was discarded.</b></p></div>{% endif %}
   {% if who.reviewer %}
-  <section ><h2>Waiting for your review</h2>
+  <section><h2>Waiting for your review</h2>
     {{ table(studies|selectattr('state', 'equalto', 'submitted')|rejectattr('curator', 'equalto', who.name)|list, 'Nothing is waiting. Studies appear here when a curator sends them to review.') }}</section>
   {% endif %}
   <h1 class="page-title">Curate a paper</h1>

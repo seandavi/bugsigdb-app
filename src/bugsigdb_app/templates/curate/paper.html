@@ -1,16 +1,16 @@
 {% extends "curate/layout.html" %}
-{% from "curate/_form.html" import field, refused, datalists, enter_saves, savebar %}
+{% from "curate/_form.html" import same_person, field, refused, datalists, enter_saves, savebar %}
 {% block title %}{{ 'The paper' if study else 'Is this the paper?' }} · BugSigDB Explorer{% endblock %}
 {% block content %}
 {% set back = curate_url(study.study_id) if study else '/curate' %}
 {% set fold = not open_citation and not found.keys()|select('in', citation|map(attribute='key')|list)|list %}
 <form method="post" action="{{ back ~ '/paper' if study else '/curate/new' }}" class="curate" data-keep>
   {{ enter_saves() }}
-  {% if study %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
+  {{ same_person(who) }}{% if study %}<input type="hidden" name="version" value="{{ version_token(study.versions[-1]) }}">{% else %}<input type="hidden" name="paper" value="{{ paper }}">{% endif %}
   <div class="wrap page">
     {% if study %}<nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Curate</a></li><li><a href="{{ back }}">{{ study.study_id }}</a></li><li aria-current="page">The paper</li></ol></nav>{% endif %}
     <h1 class="page-title">{{ 'The paper' if study else ('Describe the paper' if problem else 'Is this the paper?') }}</h1>
-    {{ refused(refusal, since|default(none), study.lineage if study else {}) }}
+    {{ refused(refusal, since|default([]), {}, conflicts|default([])) }}
     {% if problem %}<div class="notice warn" role="alert"><p>{{ problem }}</p></div>{% endif %}
     <section class="panel">
       {% if fields.title %}

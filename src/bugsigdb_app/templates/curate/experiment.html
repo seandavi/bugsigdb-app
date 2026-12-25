@@ -1,5 +1,5 @@
 {% extends "curate/layout.html" %}
-{% from "curate/_form.html" import field, refused, datalists, enter_saves, savebar, findings %}
+{% from "curate/_form.html" import same_person, field, refused, datalists, enter_saves, savebar, findings %}
 {% block title %}{{ 'New experiment' if n == 'new' else 'Experiment ' ~ n }} · {{ study.study_id }} · BugSigDB Explorer{% endblock %}
 {% macro fields_of(list, class='') %}<div class="fields {{ class }}">{% for f in list %}{{ field(f, fields, found, asks, allowed) }}{% endfor %}</div>{% endmacro %}
 {% macro group(i) %}<span data-group="{{ i }}">{{ fields['group' ~ i] or 'group ' ~ i }}</span>{% endmacro %}
@@ -13,12 +13,14 @@
 {% macro row(s, k, r, first=False) %}
 {% set name = 's' ~ s.n ~ '.t' %}
 {% if r.candidates is defined %}
-<li class="choice{{ ' open' if not r.tax_id }}"{% if first %} id="s{{ s.n }}-open"{% endif %}>
-  <fieldset><legend>{% if r.tax_id %}“{{ r.written }}” is the name of more than one taxon. Is this the right one?{% elif r.candidates %}“{{ r.written }}”: which taxon is it?{% else %}“{{ r.written or 'a taxon without a name' }}” is not in NCBI’s taxonomy.{% endif %}</legend>
+<li class="choice{{ ' open' if r.undecided }}"{% if first %} id="s{{ s.n }}-open"{% endif %}>
+  {% set written = last_level(r.written) %}
+  <fieldset><legend>{% if r.tax_id %}“{{ written }}” is the name of more than one taxon. Is this the right one?{% elif not r.undecided %}{{ '“' ~ written ~ '”' if written else 'A taxon without a name' }} is kept without an NCBI ID.{% elif r.candidates %}“{{ written }}”: which taxon is it?{% else %}“{{ written }}” is not in NCBI’s taxonomy.{% endif %}</legend>
     {% for c in r.candidates %}
-    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'in ' ~ c.n_used ~ ' BugSigDB experiment' ~ ('s' if c.n_used != 1) if c.n_used else 'not in BugSigDB yet' }}</small></label>
+    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.apart %}, {{ c.apart }}{% endif %}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'in ' ~ c.n_used ~ ' BugSigDB experiment' ~ ('s' if c.n_used != 1) if c.n_used else 'not in BugSigDB yet' }}</small></label>
     {% endfor %}
-    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="|{{ r.written }}"{{ ' checked' if not r.tax_id }}> <span>Decide later</span> <small>keeps the name, marked as having no NCBI ID</small></label>
+    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="|{{ r.written }}"{{ ' checked' if r.undecided }}> <span>Decide later</span> <small>you can save the draft, but not send it to review</small></label>
+    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="keep|{{ r.written }}"{{ ' checked' if not r.tax_id and not r.undecided }}> <span>Keep the name: it has no NCBI ID</span></label>
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value=""> <span>Leave it out</span></label>
   </fieldset>
 </li>
@@ -30,7 +32,8 @@
 
 {% macro signature(s) %}
 {% set p = 's' ~ s.n %}{% set path = 'signatures/' ~ s.n ~ '/' %}{% set list = rows[s.n] %}
-{% set open = list|selectattr('candidates', 'defined')|rejectattr('tax_id')|list|length %}
+{% set undecided = list|selectattr('undecided', 'defined')|selectattr('undecided')|list %}{% set open = undecided|length %}
+{% set kept = list|selectattr('candidates', 'defined')|rejectattr('tax_id')|list|length - open %}
 <fieldset class="sigform panel" id="{{ p }}"{% if focus == p %} tabindex="-1" data-focus{% endif %}>
   <legend>Signature {{ s.n }}</legend>
   <input type="hidden" name="signature" value="{{ s.n }}">
@@ -44,11 +47,11 @@
   <div class="field taxa" id="{{ p }}-taxa"{% if focus == p ~ '-taxa' %} tabindex="-1" data-focus{% endif %}>
     <p class="label">Taxa</p>
     {% if list %}
-    <p class="tally{{ ' open' if open }}">{% if open %}<b>{{ open }} of {{ list|length }} still need{{ 's' if open == 1 }} your choice.</b> <a href="#{{ p }}-open">Go to the first</a>. The rest are matched.{% else %}All {{ list|length }} are matched to NCBI’s taxonomy.{% endif %} Untick one to take it out.</p>
+    <p class="tally{{ ' open' if open }}">{% if open %}<b>{{ open }} of {{ list|length }} still need{{ 's' if open == 1 }} your choice.</b> <a href="#{{ p }}-open">Go to the first</a>. The rest are done.{% elif kept %}{{ list|length - kept }} of {{ list|length }} are matched to NCBI’s taxonomy, {{ kept }} kept without an ID.{% else %}All {{ list|length }} are matched to NCBI’s taxonomy.{% endif %} Untick one to take it out.</p>
     {% endif %}
     {{ findings(found.get(path ~ 'taxa')) }}
     <div data-picker="{{ p }}.t" data-kind="taxon" class="picker">
-      <ul class="picked taxa-list">{% set undecided = list|selectattr('candidates', 'defined')|rejectattr('tax_id')|list %}{% for r in list %}{{ row(s, loop.index, r, undecided and r is sameas undecided[0]) }}{% endfor %}</ul>
+      <ul class="picked taxa-list">{% for r in list %}{{ row(s, loop.index, r, undecided and r is sameas undecided[0]) }}{% endfor %}</ul>
       <label for="{{ p }}-paste">Paste a list, one name per line</label>
       <p class="help" id="{{ p }}-paste-help">Copy the names from the paper’s table. Old names, NCBI IDs and names like g__Bacteroides work too.</p>
       <textarea id="{{ p }}-paste" name="{{ p }}.paste" rows="3" spellcheck="false" autocapitalize="none" aria-describedby="{{ p }}-paste-help"></textarea>
@@ -58,7 +61,7 @@
     </div>
   </div>
   <details{{ ' open' if s.fields.description }}><summary>Add a description <small>optional</small></summary>{{ field(description, s.fields, found, {}, {}, p ~ '.', path) }}</details>
-  <label class="remove"><input type="checkbox" name="{{ p }}.remove" value="1"> Remove this signature when I save</label>
+  <label class="remove"><input type="checkbox" name="{{ p }}.remove" value="1"{{ ' checked' if s.n in removed }}> Remove this signature when I save</label>
 </fieldset>
 {% endmacro %}
 
@@ -67,12 +70,12 @@
 {% set all = found.values()|sum(start=[]) %}{% set errors = all|selectattr('level', 'equalto', 'error')|list|length %}
 <form method="post" action="{{ curate_url(study.study_id, 'experiment', n) }}" class="curate" data-keep>
   {{ enter_saves() }}
-  <input type="hidden" name="version" value="{{ version }}">
+  {{ same_person(who) }}<input type="hidden" name="version" value="{{ version_token(study.versions[-1]) }}">
   <div class="wrap page">
     <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Curate</a></li><li><a href="{{ back }}">{{ (study.record.fields.title or study.study_id)|striptags|truncate(50) }}</a></li><li aria-current="page">{{ 'New experiment' if n == 'new' else 'Experiment ' ~ n }}</li></ol></nav>
     <h1 class="page-title">{{ 'New experiment' if n == 'new' else 'Experiment ' ~ n }}</h1>
     <p class="hint">An experiment is one comparison between two groups. If the paper makes several comparisons, add one experiment for each.</p>
-    {{ refused(refusal, since|default(none), lineage) }}
+    {{ refused(refusal, since|default([]), lineage, conflicts) }}
     {% if copied|default(none) %}<div class="notice" role="status"><p>Copied from experiment {{ copied }}, without its results. <b>Change what is different</b>, then add this comparison’s own taxa and diversity results.</p></div>{% endif %}
     {% if all %}<p class="tally{{ ' open' if errors }}">{% if errors %}<b>{{ errors }} to fix</b> before you can send it to review{% endif %}{% if errors and all|length > errors %}, and {% endif %}{% if all|length > errors %}{{ all|length - errors }} to look at again{% endif %}. Each is marked next to its field.</p>{% endif %}
 
