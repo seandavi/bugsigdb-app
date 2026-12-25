@@ -54,7 +54,7 @@ first. Readers wait for the swap alone, not for the build, and for any reader th
 
 | `curation` table | One row per | Holds |
 |---|---|---|
-| `study` | study being curated | study ID, state, curator, latest and published version, what it was based on, when BugSigDB overtook it |
+| `study` | study being curated | study ID, state, curator, latest and published version, what it was based on (and the overtaken publication it is to replace), when BugSigDB overtook it |
 | `version` | save | the whole record and the lineage of each of its taxa, author, time |
 | `event` | submission, return, approval, comment, discarded correction | who, when, from and to state, comment, version |
 
@@ -72,7 +72,7 @@ It is also the way out when BugSigDB overtook the draft: a new correction then s
 |---|---|
 | never published here | deleted, with its versions and events; it is no longer in the list, and anyone can start it again |
 | published here | published again: its last publication is copied to a new version, and an event says who discarded the draft. The draft's versions stay in the history |
-| published here, then overtaken by BugSigDB | the same, and still overtaken: readers keep seeing BugSigDB's |
+| published here, then overtaken by BugSigDB | the same, and still overtaken: readers keep seeing BugSigDB's. What the publication was based on is restored too, so a later correction credits the right people |
 
 The copy keeps the rule that a study in state published has its published version last. Nobody gets credit for it, and
 whoever wrote only the discarded draft can approve the next one. The site is not rebuilt, since nothing on it changes.
@@ -85,7 +85,8 @@ answer is a page with everything that was sent, which offers to be the first per
 
 **Stale actions fail.** A save names the version it started from, and a transition names the event it
 responds to. A submission names both, because a save in another tab is not an event. If either is no longer the latest, nothing changes and the person is told what happened since.
-The forms name a version by its number and time, because after a discard the same number can be another draft's.
+The forms name a version by its number and time, because after a discard the same number can be another draft's, and
+both are compared once the lock is held.
 
 **When upstream has the study too.** A correction remembers a hash of the upstream content it started from.
 It replaces the upstream study only while that is unchanged; once BugSigDB changes that study, or adds one with the
@@ -156,7 +157,8 @@ answer within a minute, the form is unlocked as it was.
 
 **Two tabs.** When another tab saved since the form was opened, `curate_forms.merge` compares both with the version the
 form came from, field by field and signature by signature. What only one of them changed is kept. Where both changed the
-same thing in different ways, the person chooses, and nothing is saved until they have. A term and its ID are one thing,
+same thing in different ways, the person chooses, and nothing is saved until they have. If the other tab's value is not the
+one they were shown any more, they are asked again. A term and its ID are one thing,
 and so is the list of taxa of a signature. If each tab added a signature, both stay. If one removed what the other
 changed, the person is asked.
 

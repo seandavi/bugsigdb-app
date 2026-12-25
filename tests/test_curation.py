@@ -553,6 +553,22 @@ async def test_discarding_brings_no_overtaken_publication_back(db):
     assert (await curation.start_correction(db, ANA, "100"))["record"]["fields"]["title"] == "B"
 
 
+async def test_credits_after_discarding_what_was_to_replace_an_overtaken_publication(db):
+    await db.execute("alter table curation.study drop column if exists published_upstream_version")
+    await rebuild(db)  # as the first load after an update does
+    await approved(db)
+    await load(db, upstream("100"), upstream("200", Curator="Zoe"))
+    s = await curation.start_correction(db, BEN, "200")
+    await curation.discard(db, BEN, "200", s["last_event"], 3)
+    # BugSigDB drops it, so the next correction starts from what Ana wrote
+    await load(db, upstream("100"))
+    s = await curation.start_correction(db, BEN, "200")
+    s = await curation.save(db, BEN, "200", with_taxa(new_record(), 216851), 5, LINEAGE)
+    s = await curation.submit(db, BEN, "200", s["last_event"], 6)
+    await curation.approve(db, REX, "200", s["last_event"])
+    assert await credits(db, "200") == {"bsdb:200/1/1": ("Reviewed", "Ana", today(), "Complete", "Ben", "Rex")}
+
+
 async def test_queue_filters(db):
     await submitted(db)
     await curation.start(db, BEN, "300", new_record("300"))

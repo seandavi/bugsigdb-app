@@ -147,6 +147,29 @@ def test_merge_a_removal():
     assert not typed.removed
 
 
+@pytest.mark.parametrize("mine, shown, now, removed, asked", [
+    (experiment(n0="24"), experiment(n0="23"), experiment(n0="25"), set(), "n0"),
+    (experiment(n0="23"), experiment(n0="23"), experiment(n0="25"), set(), "n0"),  # typed what was shown, too
+    (experiment(taxa(1, 1, 2)), experiment(taxa(1, 1, 3)), experiment(taxa(1, 1, 4)), set(), "signatures/1/taxa"),
+    # removed there, and then put back; removed here, and then changed or removed there
+    (experiment(taxa(1, 1, 2)), experiment(), experiment(taxa(1, 1, 3)), set(), "signatures/1"),
+    (experiment(taxa(1, 1, 2)), experiment(taxa(1, 1, 2)), experiment(taxa(1, 1, 3)), {1}, "signatures/1"),
+    (experiment(taxa(1, 1, 2)), experiment(taxa(1, 1, 2)), experiment(), {1}, "signatures/1"),
+])
+def test_merge_asks_again_if_the_other_tabs_value_is_not_the_one_shown(mine, shown, now, removed, asked):
+    typed = Typed(rows={1: []}, removed=removed)
+    form = Form(urlencode([("conflict", asked), (f"keep.{asked}", "theirs")]))
+    e, open_ = curate_forms.merge(shown, copy.deepcopy(mine), now, form, typed)
+    assert open_ == [asked]
+    # what the new question shows as theirs is what the same answer takes then
+    assert curate_forms.merge(now, e, now, form, typed) == (now, [])
+
+
+def test_merge_keeps_mine_where_it_is_what_was_shown_as_theirs():
+    mine, form = experiment(n0="23"), Form(urlencode([("conflict", "n0"), ("keep.n0", "mine")]))
+    assert curate_forms.merge(experiment(n0="23"), mine, experiment(n0="25"), form, Typed()) == (mine, ["n0"])
+
+
 async def test_a_name_without_an_id_keeps_its_exact_text(monkeypatch):
     async def no_match(db, names):
         return [{"input": n, "status": "none", "candidates": []} for n in names]
