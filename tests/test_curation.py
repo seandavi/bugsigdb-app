@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import os
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -141,7 +142,8 @@ async def test_a_paper_from_draft_to_published_page_and_export(pool):
     assert [t["name"] for t in card["lineage"]] == ["Bacteria", "Bacillota"]
     assert await pool.fetchval("select count(*) from bsdb.trait") == 2  # not that of 12345, which no study has
 
-    [row] = to_rows(s["record"], s["lineage"])
+    [(_, published, lineage)] = await curation.published(pool)
+    [row] = to_rows(published, lineage)
     assert list(row) == HEADER
     assert (row["BSDB ID"], row["Abundance in Group 1"], row["NCBI Taxonomy IDs"], row["DOI"]) == (
         "bsdb:200/1/1", "increased", f"{NEW[0]};{FAECALI[0]}", "NA")
@@ -352,6 +354,78 @@ async def test_a_draft_with_a_wrong_pmid_is_not_overtaken_for_good(db):
     await load(db, upstream("100"))
     s = await curation.save(db, ANA, "200", with_taxa(new_record(), 999), 2, LINEAGE)
     assert not s["overtaken"]
+
+
+def today() -> str:
+    now = datetime.now(UTC)
+    return f"{now.day} {now:%B %Y}"
+
+
+CREDITS = ("Review state", "Curator", "Curated date", "State", "Revision editor", "Reviewer")
+
+
+async def credits(db, study_id: str) -> dict[str, tuple]:
+    """CREDITS of each row of a published study, by BSDB ID; the site must have the same."""
+    [(record, lineage)] = [(r, li) for id_, r, li in await curation.published(db) if id_ == study_id]
+    rows = to_rows(record, lineage)
+    site = {r["bsdb_id"]: tuple(r)[1:] for r in await db.fetch(
+        "select bsdb_id, curator, curated_date, state, revision_editor, reviewer from bsdb.signature where study_id = $1",
+        study_id)}
+    out = {r["BSDB ID"]: tuple(r[c] for c in CREDITS) for r in rows}
+    assert site == {k: tuple(None if x == "NA" else x for x in v[1:]) for k, v in out.items()}
+    return out
+
+
+async def test_credits_of_a_study_first_curated_here(db):
+    s = await approved(db)
+    assert await credits(db, "200") == {"bsdb:200/1/1": ("Reviewed", "Ana", today(), "Complete", "NA", "Rita")}
+    stored = s["record"]
+    assert "curator" not in stored["experiments"][0]["signatures"][0]["fields"] and "review_state" not in stored["fields"]
+    # a comment is not a review
+    s = await curation.comment(db, BEN, "200", s["last_event"], "nice")
+    # Ben changes something else, and adds a signature; whatever the draft says about who did what is ignored
+    s = await curation.start_correction(db, BEN, "200")
+    record = copy.deepcopy(s["record"])
+    record["experiments"][0]["signatures"][0]["fields"]["curator"] = "Mallory"
+    record["experiments"][0]["signatures"].append(record["experiments"][0]["signatures"][0] | {"n": 2})
+    s = await curation.save(db, BEN, "200", record, 3, LINEAGE)
+    s = await curation.submit(db, BEN, "200", s["last_event"], 4)
+    await curation.approve(db, REX, "200", s["last_event"])
+    assert await credits(db, "200") == {
+        "bsdb:200/1/1": ("Reviewed", "Ana", today(), "Complete", "NA", "Rita"),
+        "bsdb:200/1/2": ("Reviewed", "Ben", today(), "Complete", "Ben", "Rex")}
+
+
+async def test_credits_of_a_correction(db):
+    theirs = {"Curator": "Zoe", "Curated date": "10 January 2021", "State": "Complete", "Revision editor": "WikiWorks,Zoe",
+              "Reviewer": "Yan", "Review state": "Incorrect"}
+    rows = [upstream("100") | theirs | {"BSDB ID": f"bsdb:100/1/{n}", "Signature page name": f"Signature {n}"}
+            for n in (1, 2, 3)]
+    await load(db, *rows)
+    s = await curation.start_correction(db, ANA, "100")
+    record = copy.deepcopy(s["record"])
+    one, two, three = record["experiments"][0]["signatures"]
+    two["fields"]["source"] = "Table 2"
+    three["taxa"] = [{"tax_id": 999}]
+    record["experiments"][0]["signatures"].append(copy.deepcopy(one) | {"n": 4})
+    await curation.save(db, ANA, "100", record, 1, LINEAGE)
+    s = await curation.submit(db, ANA, "100", None, 2)
+    await curation.approve(db, RITA, "100", s["last_event"])
+    changed = ("Reviewed", "Zoe", "10 January 2021", "Complete", "Ana,WikiWorks,Zoe", "Rita")
+    assert await credits(db, "100") == {
+        "bsdb:100/1/1": ("Reviewed", "Zoe", "10 January 2021", "Complete", "WikiWorks,Zoe", "Yan"),
+        "bsdb:100/1/2": changed, "bsdb:100/1/3": changed,
+        "bsdb:100/1/4": ("Reviewed", "Ana", today(), "Complete", "Ana", "Rita")}
+    # overtaken, then corrected again from what BugSigDB has now: the first correction leaves no credits
+    await load(db, *(r | {"Title": "B"} for r in rows))
+    s = await curation.start_correction(db, BEN, "100")
+    record = copy.deepcopy(s["record"])
+    record["experiments"][0]["signatures"][0]["fields"]["source"] = "Table 9"
+    s = await curation.save(db, BEN, "100", record, 3, LINEAGE)
+    s = await curation.submit(db, BEN, "100", s["last_event"], 4)
+    await curation.approve(db, REX, "100", s["last_event"])
+    assert [c[4:] for c in (await credits(db, "100")).values()] == [
+        ("Ben,WikiWorks,Zoe", "Rex"), ("WikiWorks,Zoe", "Yan"), ("WikiWorks,Zoe", "Yan")]
 
 
 async def test_queue_filters(db):

@@ -5,6 +5,7 @@ and returns the study as `get` does. When it refuses, it raises a `Refused` whos
 Each takes a pool or a connection first.
 """
 
+import copy
 import json
 import re
 from collections import Counter
@@ -15,8 +16,8 @@ from typing import Any
 
 import asyncpg
 
-from bugsigdb_app.checks import Finding, check
-from bugsigdb_app.load import LOCK, doi_key, na, rebuild
+from bugsigdb_app.checks import Finding, check, split_values
+from bugsigdb_app.load import LOCK, PROVENANCE, doi_key, na, rebuild
 from bugsigdb_app.records import (
     EXPERIMENT_FIELDS,
     SIGNATURE_FIELDS,
@@ -81,6 +82,9 @@ RECORD_OVERTAKEN = f"""
 update curation.study set overtaken_at = now() where overtaken_at is null and study_id in (
     select s.study_id from {STUDIES} where s.overtaken and s.published_version is not null)
 """
+
+# The signature fields that say who did what: filled in by `published`, whatever a version has in them
+CREDITS = {k for k, column in SIGNATURE_FIELDS.items() if column in PROVENANCE}
 
 
 @dataclass(frozen=True)
@@ -257,11 +261,44 @@ async def queue(db: asyncpg.Pool | asyncpg.Connection, state: str | None = None,
 
 
 async def published(conn: asyncpg.Connection) -> list[tuple[str, Record, Lineages]]:
-    """What `load.rebuild` adds to BugSigDB's own studies, or puts in place of them."""
-    return [(r["study_id"], json.loads(r["record"]), _lineage(r["lineage"])) for r in await conn.fetch(f"""
-        select s.study_id, v.record, v.lineage
-        from {STUDIES} join curation.version v on v.study_id = s.study_id and v.n = s.published_version
-        where not s.overtaken order by s.study_id""")]
+    """What `load.rebuild` adds to BugSigDB's own studies, or puts in place of them, and what an export must use:
+    unlike the stored versions, these records say who curated and reviewed what."""
+    # ponytail: a query per study, with its whole history; one for all if hundreds are published
+    studies = [await get(conn, r["study_id"]) for r in await conn.fetch(f"""
+        select s.study_id from {STUDIES} where s.published_version is not null and not s.overtaken order by s.study_id""")]
+    return [(s["study_id"], _credited(s), s["versions"][s["published_version"] - 1]["lineage"]) for s in studies]
+
+
+def _credited(study: dict[str, Any]) -> Record:
+    """The published version with CREDITS and the review state filled in, in the dump's own formats. Goes through the
+    publications in order: a signature keeps the credits it had until a publication adds or changes it."""
+    start = study["upstream_version"] or 0
+    before = study["versions"][start - 1]["record"] if start else None
+    for event in study["events"]:
+        if event["to_state"] != "published" or event["version"] <= start:
+            continue  # a comment on a published study gets here, but changes no signature
+        version = study["versions"][event["version"] - 1]
+        record = copy.deepcopy(version["record"])
+        record["fields"]["review_state"] = "Reviewed"
+        old = before or {"fields": {}, "experiments": []}
+        credits = {f"experiments/{e['n']}/signatures/{s['n']}": {k: s["fields"].get(k) for k in CREDITS}
+                   for e in old["experiments"] for s in e["signatures"]}
+        changes = [c["path"].rpartition("/") for c in diff(old, record)]
+        changed = {path for path, _, field in changes if field not in CREDITS}
+        for e in record["experiments"]:
+            for s in e["signatures"]:
+                path = f"experiments/{e['n']}/signatures/{s['n']}"
+                credit = credits.get(path) or dict.fromkeys(CREDITS) | {
+                    "curator": version["author"], "curated_date": f"{version['at'].day} {version['at']:%B %Y}",
+                    "state": "Complete"}
+                if path in changed or path not in credits:
+                    credit["reviewer"] = event["actor"]
+                    if before:
+                        editors = split_values(credit["revision_editor"])
+                        credit["revision_editor"] = ",".join(sorted({*editors, version["author"]}))
+                s["fields"] |= credit
+        before = record
+    return before
 
 
 def diff(old: Record, new: Record) -> list[dict[str, Any]]:
