@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, taxa_chips, condition_chips, sandbox_note %}
+{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, n_taxa, without_id, taxa_chips, condition_chips, sandbox_note %}
 {% set st = e.study %}
 {% block title %}{% if e.origin == 'sandbox' %}Sandbox: {% endif %}{{ e.group1 or 'Group 1' }} vs {{ e.group0 or 'Group 0' }} · {{ (st.title or st.name)|striptags }}{% endblock %}
 {% block main %}
@@ -40,8 +40,8 @@
         <div class="panel-head"><h2>{{ dirbadge(dirn) }} {{ label }}</h2></div>
         {% for g in e.signatures if g.direction == dirn %}
         <div class="sigblock">
-          <p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a> <small>{{ g.taxa|length }} taxa{% if g.source %} · {{ g.source }}{% endif %}</small></p>
-          {{ taxa_chips(g.taxa, 40) }}
+          <p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a> <small>{{ n_taxa(g) }}{{ without_id(g) }}{% if g.source %} · {{ g.source }}{% endif %}</small></p>
+          {{ taxa_chips(g, 40) }}
         </div>
         {% else %}<p class="muted">No signature.</p>{% endfor %}
       </div>
@@ -51,7 +51,7 @@
     {% if other %}
     <section class="panel">
       <div class="panel-head"><h2>Direction not recorded</h2></div>
-      {% for g in other %}<div class="sigblock"><p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a></p>{{ taxa_chips(g.taxa, 40) }}</div>{% endfor %}
+      {% for g in other %}<div class="sigblock"><p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a>{% if g.n_without_id %} <small>{{ without_id(g) }}</small>{% endif %}</p>{{ taxa_chips(g, 40) }}</div>{% endfor %}
     </section>
     {% endif %}
 

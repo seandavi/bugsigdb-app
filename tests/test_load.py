@@ -9,6 +9,7 @@ from bugsigdb_app.load import (
     drop_duplicate_ids,
     parse_bsdb_id,
     parse_conditions,
+    parse_names_without_id,
     parse_taxa,
     read_csv,
 )
@@ -42,6 +43,12 @@ def test_parse_taxa_aligns_ids_names_and_ranks():
                         (1760, "Actinomycetes", "class")]
     assert paths[1][-1] == (1761, "Other", "class")
     assert parse_taxa("NA", "NA") == []
+
+
+@pytest.mark.parametrize("ids, names, found", [
+    ("NA", "NA", []), (IDS, NAMES, []), ("2|1239;;", "d__Bacteria|p__Bacillota,odd,", ["odd", ""]), ("NA", "a,b", ["a", "b"])])
+def test_names_without_an_id_are_kept(ids, names, found):
+    assert parse_names_without_id(ids, names) == found
 
 
 def test_parse_bsdb_id():
@@ -107,7 +114,9 @@ def test_content_hash_ignores_provenance_and_lineage(changes, changed):
 def test_content_hash_of_names_without_ids():
     a, b = row("bsdb:1/1/1", ids="NA", names="d__Bacteria|odd,other"), row("bsdb:1/1/1", ids="NA", names="other,odd")
     assert content_hash([a]) == content_hash([b]) != content_hash([row("bsdb:1/1/1", ids="NA", names="NA")])
-    assert build_bsdb([a])["signature_taxon"] == []
+    built = build_bsdb([a])
+    assert built["signature_taxon"] == []
+    assert built["signature_name"] == [("bsdb:1/1/1", "d__Bacteria|odd"), ("bsdb:1/1/1", "other")]
 
 
 def test_content_hash_of_several_rows():

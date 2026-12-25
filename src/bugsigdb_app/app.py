@@ -28,6 +28,9 @@ mcp = MCPServer(
     "`direction`, and an experiment's alpha diversity fields, say how `group1` (the cases) differs from `group0` (the "
     "reference): increased means more in group1. "
     "Start with search (any entity, any ID); search_taxa, search_studies and search_conditions narrow to one kind. "
+    "A signature's `taxa` have NCBI IDs. What it lists without one is in `names_without_id`, as written (null: no name "
+    "either), and `n_without_id` says how many there are. They count as reported taxa of that signature, but are in no "
+    "taxon card, ranking or other count. "
     "get_condition ranks taxa by how consistently they go up or down in that condition (sign test). "
     "A study's `origin` is 'bugsigdb' or 'sandbox', and so is that of everything in it. Sandbox data was curated on "
     "this site to try out curation: it is NOT part of BugSigDB, so say so whenever you report it. A sandbox study "
@@ -127,6 +130,7 @@ app = FastAPI(
     "n_sandbox and n_sandbox_* fields say how many. "
     "A signature's direction, and an experiment's alpha diversity, say how group1 (the cases) differs from group0 (the "
     "reference): increased means more in group1. "
+    "What a signature lists without an NCBI ID is in names_without_id, not in taxa, and in no other count. "
     "Source and issues: https://github.com/seandavi/bugsigdb-app",
     license_info={"name": "Code: MIT. Data: CC BY 4.0 (BugSigDB), CC BY-SA 4.0 (bugphyzz)",
                   "url": "https://github.com/seandavi/bugsigdb-app#license"},

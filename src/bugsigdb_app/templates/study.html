@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import exp_url, sig_url, dirbadge, condition_chips, filterbox, sandbox_note %}
+{% from "_macros.html" import exp_url, sig_url, dirbadge, n_taxa, without_id, condition_chips, filterbox, sandbox_note %}
 {% block title %}{% if s.origin == 'sandbox' %}Sandbox: {% endif %}{{ (s.title or s.name)|striptags }} · BugSigDB Explorer{% endblock %}
 {% block description %}{{ (s.title or s.name)|striptags }} ({{ s.year or 'n.d.' }}): {{ s.experiments|length }} experiments and {{ s.n_signatures }} microbial signatures {{ 'curated in a sandbox on this site, not part of BugSigDB' if s.origin == 'sandbox' else 'curated in BugSigDB' }}.{% endblock %}
 {% block main %}
@@ -42,7 +42,7 @@
               <td class="muted">{{ e.sequencing_type or '' }}</td>
               <td class="sigcell">
                 {% for g in e.signatures %}
-                <a href="{{ sig_url(s.study_id, e.experiment_id, g.signature_id) }}" class="sigpill">{{ dirbadge(g.direction) }} {{ g.taxa|length }} taxa</a>
+                <a href="{{ sig_url(s.study_id, e.experiment_id, g.signature_id) }}" class="sigpill">{{ dirbadge(g.direction) }} {{ n_taxa(g) }}{{ without_id(g) }}</a>
                 {% else %}<span class="muted">none yet</span>{% endfor %}
               </td>
             </tr>

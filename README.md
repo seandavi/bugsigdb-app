@@ -73,6 +73,8 @@ Some things to keep in mind:
   are mostly absent, so "increased in 40, decreased in 5" is not a meta-analysis.
 - Taxon cards roll up descendants (a genus card includes its species' signatures). Condition pages
   count taxa as curated, without roll-up.
+- Some reported names have no NCBI ID. Signature, experiment and study pages show and count them, marked; taxon and
+  condition pages can't.
 - Only taxa named in at least one signature, and their ancestors, have pages. Names follow current
   NCBI taxonomy (*Segatella copri*, not *Prevotella copri*).
 

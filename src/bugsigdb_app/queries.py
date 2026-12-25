@@ -216,10 +216,17 @@ async def _conditions_for(c, study_id: str) -> dict[int, list[dict]]:
     return out
 
 
-async def _taxa_for(c, bsdb_ids: list[str]) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = {i: [] for i in bsdb_ids}
+async def _taxa_for(c, bsdb_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """What each signature lists: `taxa`, and the `names_without_id` (None: the dump has no name either), which are in
+    no other table, so in no taxon's card or count."""
+    out: dict[str, dict[str, Any]] = {i: {"taxa": [], "names_without_id": [], "n_without_id": 0} for i in bsdb_ids}
     for r in await c.fetch(SIGNATURE_TAXA, bsdb_ids):
-        out[r["bsdb_id"]].append({k: r[k] for k in ("tax_id", "name", "rank", "n_signatures", "n_sandbox_signatures")})
+        out[r["bsdb_id"]]["taxa"].append(
+            {k: r[k] for k in ("tax_id", "name", "rank", "n_signatures", "n_sandbox_signatures")})
+    for r in await c.fetch(
+            "select bsdb_id, name from bsdb.signature_name where bsdb_id = any($1::text[]) order by name", bsdb_ids):
+        out[r["bsdb_id"]]["names_without_id"].append(r["name"] or None)
+        out[r["bsdb_id"]]["n_without_id"] += 1
     return out
 
 
@@ -238,7 +245,7 @@ async def get_study(pool: asyncpg.Pool, study_id: str) -> dict[str, Any] | None:
         taxa = await _taxa_for(c, [s["bsdb_id"] for s in sigs])
         original_url = await _original_url(c, study_id) if study["origin"] == "sandbox" else None
     for s in sigs:
-        s["taxa"] = taxa[s["bsdb_id"]]
+        s |= taxa[s["bsdb_id"]]
     for e in experiments:
         e["conditions"] = conditions.get(e["experiment_id"], [])
         e["signatures"] = [s for s in sigs if s["experiment_id"] == e["experiment_id"]]
@@ -263,7 +270,7 @@ async def get_experiment(pool: asyncpg.Pool, study_id: str, experiment_id: int) 
         taxa = await _taxa_for(c, [s["bsdb_id"] for s in sigs])
         original_url = await _original_url(c, study_id) if study["origin"] == "sandbox" else None
     for s in sigs:
-        s["taxa"] = taxa[s["bsdb_id"]]
+        s |= taxa[s["bsdb_id"]]
     return {**dict(e), "origin": study["origin"], "original_url": original_url,
             "study": dict(study), "conditions": conditions, "signatures": sigs,
             "experiments": rows(siblings)}
@@ -304,7 +311,7 @@ async def get_signature(pool: asyncpg.Pool, study_id: str, experiment_id: int, s
             order by jaccard desc, o.shared desc limit $2""", bsdb_id, similar_limit)
     return {**dict(s), "origin": study["origin"], "original_url": original_url,
             "experiment": dict(e), "study": dict(study), "conditions": conditions,
-            "taxa": taxa, "similar": rows(similar)}
+            **taxa, "similar": rows(similar)}
 
 
 async def search_studies(pool: asyncpg.Pool, q: str = "", limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:

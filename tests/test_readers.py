@@ -16,6 +16,7 @@ import httpx
 import pytest
 from test_curation import (  # noqa: F401 (connect, db and pool are fixtures)
     ANA,
+    FAECALI,
     LINEAGE,
     RITA,
     TRAITS,
@@ -124,6 +125,29 @@ async def test_which_way_a_direction_points(db, client):  # noqa: F811
     said = "(the cases) differs from"
     for told in (app_module.mcp.instructions, (await client.get("/api/openapi.json")).json()["info"]["description"]):
         assert said in told and "increased means more in group1" in told
+
+
+async def test_names_without_an_id_are_shown_and_counted(db, client):  # noqa: F811
+    ids, names = f"{FAECALI[0]};;", f"{FAECALI[1]},Invented_9,"  # the dump also has some with neither ID nor name
+    await load(db, upstream("100", NCBI_Taxonomy_IDs=ids, MetaPhlAn_taxon_names=names), upstream("101"))
+    assert "▲ 3 taxa 2 with no NCBI ID" in await page(client, "/study/100")
+    experiment = await page(client, "/study/100/experiment/1")
+    assert "3 taxa 2 with no NCBI ID" in experiment
+    assert "Faecalibacterium Name not given no NCBI ID Invented_9 no NCBI ID" in experiment
+    signature = await client.get("/study/100/experiment/1/signature/1")
+    assert "3 taxa ▲ increased in Cases" in text(signature.text) and "1/1: 3 taxa increased in Cases" in signature.text
+    assert "2 of the 3 taxa have no NCBI ID" in text(signature.text) and "<li>Invented_9 <span" in signature.text
+    for path in ("", "/experiments/1", "/experiments/1/signatures/1"):
+        x = (await client.get(f"/api/studies/100{path}")).json()
+        x = x["experiments"][0] if "experiments" in x and not path else x
+        x = x["signatures"][0] if "signatures" in x else x
+        assert ([t["tax_id"] for t in x["taxa"]], x["names_without_id"], x["n_without_id"]) == (
+            [216851], [None, "Invented_9"], 2), path
+    assert (await app_module.get_signature("100", 1, 1))["n_without_id"] == 2
+    assert "names_without_id" in app_module.mcp.instructions
+    for path in ("/study/101", "/study/101/experiment/1", "/study/101/experiment/1/signature/1"):
+        assert "NCBI ID" not in await page(client, path)
+    assert (await client.get("/taxon/216851")).status_code == 200
 
 
 async def test_taxon_and_condition_pages_say_how_many(db, client):  # noqa: F811

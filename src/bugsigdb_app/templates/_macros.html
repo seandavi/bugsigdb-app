@@ -37,10 +37,21 @@
 {%- else %}<span class="dirb na">{{ '?' if not long else 'direction not recorded' }}</span>{% endif -%}
 {%- endmacro %}
 
-{% macro taxa_chips(taxa, max=24) -%}
+{# how many taxa a signature lists, and how many of them only its own pages can show #}
+{% macro n_taxa(g) -%}
+{% set n = g.taxa|length + g.n_without_id %}{{ n }} tax{{ 'on' if n == 1 else 'a' }}
+{%- endmacro %}
+
+{% macro without_id(g) -%}
+{% if g.n_without_id %} <span class="noid">{{ g.n_without_id }} with no NCBI ID</span>{% endif %}
+{%- endmacro %}
+
+{% macro taxa_chips(g, max=24) -%}
+{% set room = [max - g.taxa|length, 0]|max %}{% set more = g.taxa|length + g.n_without_id - max %}
 <ul class="chips chips-sm">
-  {% for x in taxa[:max] %}<li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a></li>{% endfor %}
-  {% if taxa|length > max %}<li class="more">+{{ taxa|length - max }} more</li>{% endif %}
+  {% for x in g.taxa[:max] %}<li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a></li>{% endfor %}
+  {% for name in g.names_without_id[:room] %}<li class="plain">{{ name or 'Name not given' }} <span class="noid">no NCBI ID</span></li>{% endfor %}
+  {% if more > 0 %}<li class="more">+{{ more }} more</li>{% endif %}
 </ul>
 {%- endmacro %}
 
