@@ -123,10 +123,7 @@ async def start(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: s
     """A new draft of a paper BugSigDB does not have. The record can't have taxa yet: `save` brings their lineage."""
     _storable(study_id, record, {})
     async with _transaction(db) as c:
-        upstream = await c.fetchval(
-            f"select study_id from bsdb.source_study where study_id = $1 or pmid = $2 or doi = {doi_key('$3::text')}",
-            study_id, record["fields"].get("pmid"), record["fields"].get("doi"))
-        if upstream is not None:
+        if (upstream := await _in_bugsigdb(c, study_id, record)) is not None:
             raise NotAllowed(f"BugSigDB already has this paper, as study {upstream}. Start a correction instead.")
         await _create(c, actor, study_id)
         await _add_version(c, actor, study_id, 1, without_na(record), {})
@@ -151,6 +148,8 @@ async def start_correction(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, 
         elif study:
             base = study["versions"][study["published_version"] - 1]
             record, lineage = base["record"], base["lineage"]
+            if study["overtaken"] and (other := await _in_bugsigdb(c, study_id, record)) is not None:
+                raise NotAllowed(f"BugSigDB has this paper as study {other}. Correct that one instead.")
         else:
             raise NotAllowed(f"BugSigDB has no study {study_id} to correct.")
         if study is None:
@@ -235,14 +234,20 @@ async def comment(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id:
 async def get(db: asyncpg.Pool | asyncpg.Connection, study_id: str) -> dict[str, Any] | None:
     """The study's row in curation.study plus `overtaken`, `versions` and `events` (oldest first), `last_event` (its
     ID, for the next transition), and the latest version's `record` and `lineage`."""
-    # One statement, so that a reviewer never gets an old record with the event ID that approves a newer one.
-    # ponytail: every version's whole record; fetch them by number if histories get long
-    row = await db.fetchrow(f"""
-        select s.*, array(select v from curation.version v where v.study_id = s.study_id order by n) as versions,
-               array(select e from curation.event e where e.study_id = s.study_id order by id) as events
-        from {STUDIES} where s.study_id = $1""", study_id)
-    if row is None:
-        return None
+    row = await db.fetchrow(f"{HISTORIES} where s.study_id = $1", study_id)
+    return _study(row) if row else None
+
+
+# One statement, so that a reviewer never gets an old record with the event ID that approves a newer one, and an
+# export never mixes the site before a refresh with the site after it.
+# ponytail: every version's whole record; fetch them by number if histories get long
+HISTORIES = f"""
+    select s.*, array(select v from curation.version v where v.study_id = s.study_id order by n) as versions,
+           array(select e from curation.event e where e.study_id = s.study_id order by id) as events
+    from {STUDIES}"""
+
+
+def _study(row: asyncpg.Record) -> dict[str, Any]:
     versions = [dict(v) | {"record": json.loads(v["record"]), "lineage": _lineage(v["lineage"])} for v in row["versions"]]
     events = [dict(e) for e in row["events"]]
     return {**dict(row), "versions": versions, "events": events, "last_event": events[-1]["id"] if events else None,
@@ -263,17 +268,24 @@ async def queue(db: asyncpg.Pool | asyncpg.Connection, state: str | None = None,
 async def published(conn: asyncpg.Connection) -> list[tuple[str, Record, Lineages]]:
     """What `load.rebuild` adds to BugSigDB's own studies, or puts in place of them, and what an export must use:
     unlike the stored versions, these records say who curated and reviewed what."""
-    # ponytail: a query per study, with its whole history; one for all if hundreds are published
-    studies = [await get(conn, r["study_id"]) for r in await conn.fetch(f"""
-        select s.study_id from {STUDIES} where s.published_version is not null and not s.overtaken order by s.study_id""")]
-    return [(s["study_id"], _credited(s), s["versions"][s["published_version"] - 1]["lineage"]) for s in studies]
+    out = []
+    for row in await conn.fetch(f"""
+            select h.*, array(select r.row from bsdb.source_row r where h.upstream_hash is not null
+                              and starts_with(r.bsdb_id, 'bsdb:' || h.study_id || '/') order by r.ord) as upstream
+            from ({HISTORIES} where s.published_version is not null and not s.overtaken) h order by h.study_id"""):
+        study = _study(row)
+        upstream = from_rows(json.loads(r) for r in row["upstream"]).get(study["study_id"])
+        out.append((study["study_id"], _credited(study, upstream),
+                    study["versions"][study["published_version"] - 1]["lineage"]))
+    return out
 
 
-def _credited(study: dict[str, Any]) -> Record:
+def _credited(study: dict[str, Any], upstream: Record | None) -> Record:
     """The published version with CREDITS and the review state filled in, in the dump's own formats. Goes through the
-    publications in order: a signature keeps the credits it had until a publication adds or changes it."""
+    publications in order: a signature keeps the credits it had until a publication adds or changes it. `upstream`
+    is BugSigDB's study as it is now: its content is what the correction started from, its credits may be newer."""
     start = study["upstream_version"] or 0
-    before = study["versions"][start - 1]["record"] if start else None
+    before = upstream or (study["versions"][start - 1]["record"] if start else None)
     for event in study["events"]:
         if event["to_state"] != "published" or event["version"] <= start:
             continue  # a comment on a published study gets here, but changes no signature
@@ -385,6 +397,13 @@ def _storable(study_id: str, record: Record, lineage: Lineages) -> None:
                 need(ids.split("|")[-1] == str(t["tax_id"]) and ids.count("|") == names.count("|")
                      and all(re.fullmatch("[1-9][0-9]*", i) and int(i) <= MAX_INT for i in ids.split("|"))
                      and not set(names) & set(",;"), f"no usable lineage for taxon {t['tax_id']}")
+
+
+async def _in_bugsigdb(c: asyncpg.Connection, study_id: str, record: Record) -> str | None:
+    """The ID of BugSigDB's own study of the same paper."""
+    return await c.fetchval(
+        f"select study_id from bsdb.source_study where study_id = $1 or pmid = $2 or doi = {doi_key('$3::text')}",
+        study_id, record["fields"].get("pmid"), record["fields"].get("doi"))
 
 
 async def _create(c: asyncpg.Connection, actor: Actor, study_id: str) -> None:

@@ -428,6 +428,28 @@ async def test_credits_of_a_correction(db):
         ("Ben,WikiWorks,Zoe", "Rex"), ("WikiWorks,Zoe", "Yan"), ("WikiWorks,Zoe", "Yan")]
 
 
+async def test_an_unchanged_signature_has_bugsigdbs_current_reviewer(db):
+    old = [upstream("100", Reviewer="Yan"), upstream("100", Reviewer="Yan", **{
+        "BSDB ID": "bsdb:100/1/2", "Signature page name": "Signature 2", "Abundance in Group 1": "decreased"})]
+    await load(db, *old)
+    s = await curation.start_correction(db, ANA, "100")
+    s["record"]["fields"]["title"] = "Better title"
+    await curation.save(db, ANA, "100", s["record"], 1, s["lineage"])
+    s = await curation.submit(db, ANA, "100", None, 2)
+    await load(db, *(r | {"Reviewer": "Zoe"} for r in old))  # not a change of content
+    await curation.approve(db, RITA, "100", s["last_event"])
+    (_, record, _), = await curation.published(db)
+    assert record["fields"]["title"] == "Better title"
+    assert [x["fields"]["reviewer"] for x in record["experiments"][0]["signatures"]] == ["Zoe", "Zoe"]
+
+
+async def test_an_overtaken_study_is_not_revived_while_bugsigdb_has_the_paper_under_another_id(db):
+    await approved(db, "200", doi="10.1/same")
+    await load(db, upstream("201", DOI="10.1/same", **{"Quality control tag": "Retracted paper"}))
+    with pytest.raises(NotAllowed, match="201"):
+        await curation.start_correction(db, ANA, "200")
+
+
 async def test_queue_filters(db):
     await submitted(db)
     await curation.start(db, BEN, "300", new_record("300"))
