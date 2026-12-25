@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, taxa_chips, condition_chips %}
+{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, taxa_chips, condition_chips, sandbox_note %}
 {% set st = e.study %}
-{% block title %}{{ e.group1 or 'Group 1' }} vs {{ e.group0 or 'Group 0' }} · {{ (st.title or st.name)|striptags }}{% endblock %}
+{% block title %}{% if e.origin == 'sandbox' %}Sandbox: {% endif %}{{ e.group1 or 'Group 1' }} vs {{ e.group0 or 'Group 0' }} · {{ (st.title or st.name)|striptags }}{% endblock %}
 {% block main %}
 <article class="card-page">
   <header class="taxon-head">
@@ -11,6 +11,7 @@
         <li><a href="{{ study_url(st.study_id) }}" title="{{ st.title|striptags }}">{{ (st.title or st.name)|truncate(60)|rich }}</a></li>
         <li aria-current="page">{{ e.name }}</li>
       </ol></nav>
+      {{ sandbox_note(e) }}
       <p class="kicker">Experiment {{ e.experiment_id }}{% if e.host_species %} · <i>{{ e.host_species }}</i>{% endif %}{% if e.body_site %} · {{ e.body_site }}{% endif %}</p>
       <h1 class="doc-title cmp-title">
         <span>{{ e.group1 or 'Group 1' }}{% if e.n1 %} <small>n={{ e.n1 }}</small>{% endif %}</span>
@@ -19,7 +20,7 @@
       </h1>
       <p class="taxon-ids">
         {{ condition_chips(e.conditions) }}
-        <a href="{{ wiki(st.name, e.name) }}">BugSigDB ↗</a>
+        {% if e.origin != 'sandbox' %}<a href="{{ wiki(st.name, e.name) }}">BugSigDB ↗</a>{% endif %}
         <a href="/api/studies/{{ st.study_id|urlq }}/experiments/{{ e.experiment_id }}">JSON</a>
       </p>
       {% if e.experiments|length > 1 %}

@@ -8,6 +8,7 @@ from bugsigdb_app.load import (
     parse_bsdb_id,
     parse_conditions,
     parse_taxa,
+    read_csv,
 )
 
 IDS = "1783272|201174|1760;1783272|201174|1761"
@@ -110,3 +111,8 @@ def test_content_hash_of_names_without_ids():
 def test_content_hash_of_several_rows():
     a, b = row("bsdb:1/1/1"), row("bsdb:1/1/2")
     assert content_hash([a, b]) == content_hash([b, a]) != content_hash([a])
+
+
+def test_read_csv_keeps_a_line_of_a_field_that_starts_with_a_hash():
+    text = '# BugSigDB 2026, License: CC BY 4.0\nBSDB ID,Antibiotics exclusion\nbsdb:1/1/1,"none\n#0 days\n"\n'
+    assert read_csv(text) == [{"BSDB ID": "bsdb:1/1/1", "Antibiotics exclusion": "none\n#0 days\n"}]
