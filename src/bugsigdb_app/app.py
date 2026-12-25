@@ -25,6 +25,8 @@ mcp = MCPServer(
     instructions="BugSigDB: published microbiome signatures (sets of taxa reported increased or decreased "
     "in a case group vs a control group), with bugphyzz traits for each taxon. "
     "Hierarchy: study > experiment (one comparison: condition, body site, groups) > signature (direction + taxa). "
+    "`direction`, and an experiment's alpha diversity fields, say how `group1` (the cases) differs from `group0` (the "
+    "reference): increased means more in group1. "
     "Start with search (any entity, any ID); search_taxa, search_studies and search_conditions narrow to one kind. "
     "get_condition ranks taxa by how consistently they go up or down in that condition (sign test). "
     "A study's `origin` is 'bugsigdb' or 'sandbox', and so is that of everything in it. Sandbox data was curated on "
@@ -123,6 +125,8 @@ app = FastAPI(
     "(CC BY-SA 4.0, https://github.com/waldronlab/bugphyzz), organized by taxon, study and condition. "
     "Studies with origin 'sandbox' were curated on this site and are NOT part of BugSigDB; counts include them, and "
     "n_sandbox and n_sandbox_* fields say how many. "
+    "A signature's direction, and an experiment's alpha diversity, say how group1 (the cases) differs from group0 (the "
+    "reference): increased means more in group1. "
     "Source and issues: https://github.com/seandavi/bugsigdb-app",
     license_info={"name": "Code: MIT. Data: CC BY 4.0 (BugSigDB), CC BY-SA 4.0 (bugphyzz)",
                   "url": "https://github.com/seandavi/bugsigdb-app#license"},

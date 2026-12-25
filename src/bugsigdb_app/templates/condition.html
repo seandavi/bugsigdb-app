@@ -51,7 +51,7 @@
         <div class="filters">{{ filterbox("Filter taxa…", "tf-taxa") }}</div>
       </div>
       <p class="hint">Taxa named in at least two signatures for this condition, most-reported first; bars split those
-        signatures by direction. Counts use taxa as curated (a genus row counts signatures that name the genus, not its species).
+        signatures by direction in the case group. Counts use taxa as curated (a genus row counts signatures that name the genus, not its species).
         {% if c.n_taxa > c.taxa|length %}Top {{ c.taxa|length }} of {{ c.n_taxa|num }}.{% endif %}</p>
       <div class="table-wrap">
         <table class="sigs ctaxa">

@@ -113,6 +113,19 @@ async def test_study_experiment_and_signature_pages(db, client):  # noqa: F811
     assert "Paper 100, corrected Sandbox, not BugSigDB" in theirs and "New paper Sandbox, not BugSigDB" in theirs
 
 
+async def test_which_way_a_direction_points(db, client):  # noqa: F811
+    """The dump's 'Abundance in Group 1' is about group 1, the cases, compared with group 0, the reference."""
+    await load(db, upstream("100"))  # increased, cases against controls
+    study = await page(client, "/study/100")
+    assert "▲ means higher in Cases than in Controls, and ▼ means lower" in study and "second group" not in study
+    assert "Cases vs Controls" in study
+    assert "▲ Increased in Cases" in await page(client, "/study/100/experiment/1")
+    assert "▲ increased in Cases vs Controls" in await page(client, "/study/100/experiment/1/signature/1")
+    said = "(the cases) differs from"
+    for told in (app_module.mcp.instructions, (await client.get("/api/openapi.json")).json()["info"]["description"]):
+        assert said in told and "increased means more in group1" in told
+
+
 async def test_taxon_and_condition_pages_say_how_many(db, client):  # noqa: F811
     await publish(db)
     taxon = await page(client, "/taxon/216851")
