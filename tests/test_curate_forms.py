@@ -165,6 +165,11 @@ def test_merge_asks_again_if_the_other_tabs_value_is_not_the_one_shown(mine, sho
     assert curate_forms.merge(now, e, now, form, typed) == (now, [])
 
 
+def test_merge_keeps_mine_where_it_is_what_was_shown_as_theirs():
+    mine, form = experiment(n0="23"), Form(urlencode([("conflict", "n0"), ("keep.n0", "mine")]))
+    assert curate_forms.merge(experiment(n0="23"), mine, experiment(n0="25"), form, Typed()) == (mine, ["n0"])
+
+
 async def test_a_name_without_an_id_keeps_its_exact_text(monkeypatch):
     async def no_match(db, names):
         return [{"input": n, "status": "none", "candidates": []} for n in names]

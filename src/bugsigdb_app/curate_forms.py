@@ -312,9 +312,10 @@ def merge(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any], fo
     open_: list[str] = []
 
     def settle(path: str, b: Any, m: Any, t: Any, key: Any = lambda v: v) -> Any:
-        if key(m) == key(t) or (key(t) if answers.get(path) == "theirs" else key(m)) == key(b):
+        answer = answers.get(path)  # who says "mine" means it, even where that is what `b` has
+        if key(m) == key(t) or answer != "mine" and key(t if answer == "theirs" else m) == key(b):
             return t
-        if key(t) != key(b) or answers.get(path) == "":
+        if key(t) != key(b) or answer == "":
             open_.append(path)
         return m
 

@@ -479,11 +479,11 @@ async def _locked(c: asyncpg.Connection, study_id: str, last_event: Any = _ANY) 
 
 
 async def _need_latest(c: asyncpg.Connection, study: asyncpg.Record, version: int, at: datetime | None) -> None:
+    if at and at != await c.fetchval("select at from curation.version where study_id = $1 and n = $2", study["study_id"], version):
+        raise Stale("This draft was discarded and started again after you opened it.", [])
     if study["latest_version"] != version:
         newer = [v for v in (await get(c, study["study_id"]))["versions"] if v["n"] > version]
         raise Stale(f"This study is now at version {study['latest_version']}; you have version {version} open.", newer)
-    if at and at != await c.fetchval("select at from curation.version where study_id = $1 and n = $2", study["study_id"], version):
-        raise Stale("This draft was discarded and started again after you opened it.", [])
 
 
 async def _record_event(c: asyncpg.Connection, study: asyncpg.Record, actor: Actor, to_state: str,
