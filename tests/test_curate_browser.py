@@ -754,7 +754,7 @@ def test_lost_typing_comes_back_on_its_own_paper(site, browser):
 
 def test_a_search_that_takes_too_long_says_so(site, browser):
     page = as_person(browser, site, "Ana")
-    draft(page, "90000027")
+    draft(page, "90000077")
     page.get_by_role("link", name="Edit experiment 1").click()
     page.route("**/curate/find?*", lambda route: route.fulfill(status=503, json={"detail": "The search took too long."}))
     signature(page, 1).get_by_label("Or add one taxon").fill("Bacilus")
