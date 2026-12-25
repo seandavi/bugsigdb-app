@@ -154,7 +154,7 @@ def ontology_file(cache: Path, name: str) -> Path:
 
 def ontology_terms(files: dict[str, Path]) -> tuple[dict[str, tuple], dict[str, set[str]]]:
     """{id: (label, obsolete, replaced_by)} and {id: synonyms} from the ontologies' files."""
-    with tempfile.TemporaryDirectory() as tmp:  # metacurator would take a half-built store for a whole one
+    with tempfile.TemporaryDirectory(dir=next(iter(files.values())).parent) as tmp:  # metacurator would take a half-built store for a whole one
         for path in files.values():
             Path(tmp, path.name).symlink_to(path.resolve())
         backend = LocalDuckDBBackend(tmp)

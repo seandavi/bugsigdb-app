@@ -145,20 +145,19 @@ async def search_terms(db, kind: str, q: str, limit: int = 20) -> list[dict[str,
     return hits[:limit]
 
 
-def _parse(line: str) -> tuple[str | None, list[int | str], list[int | str]]:
-    """A pasted line -> (rank prefix of its last level, what to look up for it, the levels above), each an ID or
-    a normalized name.
+def _parse(line: str) -> tuple[str | None, list[int | str], list[tuple[str | None, int | str]]]:
+    """A pasted line -> (rank prefix of its last level, what to look up for it, (prefix, what to look up) of the levels
+    above). What to look up is an ID or a normalized name.
 
     Takes a name or ID, or a lineage joined by '|', ';' or '.' (before a prefix). Empty levels ('s__') are dropped.
     """
     parts = [p for p in re.split(r"[|;]|\.(?=[dkpcofgst]__)", line) if norm(p)]
     if not parts:
         return None, [], []
-    *above, last = [norm(p) if (tax_id := _tax_id(p)) is None else tax_id for p in parts]
-    m = _RANK_PREFIX.match(parts[-1])
-    hint = m[1].lower() if m else None
+    *above, (hint, last) = [(m[1].lower() if (m := _RANK_PREFIX.match(p)) else None,
+                             norm(p) if (tax_id := _tax_id(p)) is None else tax_id) for p in parts]
     if hint == "s" and above and " " not in last:  # QIIME writes g__Bacteroides;s__fragilis
-        return hint, [f"{above[-1]} {last}", last], above
+        return hint, [f"{above[-1][1]} {last}", last], above
     return hint, [last], above
 
 
@@ -180,7 +179,7 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
     taxonomies, and requiring all of them lost 1 in 5 right matches on NCBI's 2023 lineages.
     """
     parsed = [_parse(line) for line in names]
-    levels = {level for _, tries, above in parsed for level in tries + above}
+    levels = {level for _, tries, above in parsed for level in tries + [name for _, name in above]}
     known: dict[int | str, dict[int, Any]] = defaultdict(dict)  # level -> tax_id -> its best name for that level
     for r in await db.fetch("""
             select n.norm as level, n.name as hit, n.is_label, n.loose, t.tax_id, t.name, t.rank, t.n_used
@@ -195,15 +194,19 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
         _ANCESTORS + "select start, array_agg(tax_id) as ids from up group by start",
         list({tax_id for _, tries, _ in parsed for t in tries for tax_id in known.get(t, ())}))}
 
+    def agrees(tax_id: int, above: list[tuple[str | None, int | str]]) -> bool:
+        for hint, name in reversed(above):
+            if named := {t for t, r in known.get(name, {}).items() if _rank_fits(hint, r["rank"])} - {tax_id}:
+                return bool(named & ancestors[tax_id])
+        return True  # nothing above it that NCBI knows
+
     out = []
     for line, (hint, tries, above) in zip(names, parsed, strict=True):
-        nearest = next((known[a].keys() for a in reversed(above) if a in known), None)
         hits = sorted(next((known[t].values() for t in tries if t in known), ()),
                       key=lambda h: (h["loose"], not _rank_fits(hint, h["rank"]), not h["is_label"],
                                      -h["n_used"], h["tax_id"]))
         # "includes" and "in-part" names only suggest
-        fit = [h for h in hits if not h["loose"] and _rank_fits(hint, h["rank"])
-               and (nearest is None or ancestors[h["tax_id"]] & nearest)]
+        fit = [h for h in hits if not h["loose"] and _rank_fits(hint, h["rank"]) and agrees(h["tax_id"], above)]
         best = [h for h in fit if h["is_label"]] or fit  # a scientific name beats another taxon's synonym
         others = [h for h in fit if h not in best and not ancestors[h["tax_id"]] & ANIMALS_AND_PLANTS]
         status = "none" if not best else "ambiguous" if len(best) > 1 else "exact" if best[0]["is_label"] else "synonym"

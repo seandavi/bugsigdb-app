@@ -260,6 +260,10 @@ async def test_only_the_nearest_known_ancestor_has_to_agree(db):
     assert await matches(db, "f__Hominidae|g__Faecalibacterium|s__Faecalibacterium prausnitzii",
                          "f__Hominidae|g__No such genus|s__Faecalibacterium prausnitzii") == [
         ("exact", [853]), ("none", [853])]
+    # the taxon itself is no ancestor, and g__Bacteria is the insect genus
+    for line in "d__Eukaryota|NCBITaxon:1386|g__Bacillus", "d__Eukaryota|k__Metazoa|g__Bacteria|g__Bacillus":
+        (status, found), = await matches(db, line)
+        assert (status, found[0]) != ("exact", 1386), line
 
 
 async def test_a_match_must_have_the_rank_its_prefix_says(db):
