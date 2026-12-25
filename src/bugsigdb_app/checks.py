@@ -51,7 +51,7 @@ def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None 
         found.append(Finding("warning", path, message))
 
     def named(tax_ids: list[int], notes: Mapping[int, str]) -> str:
-        names = [((lineage or {}).get(t, ("", f"NCBI taxon {t}"))[1].split("|")[-1].split("__")[-1] + notes[t])
+        names = [((lineage or {}).get(t, ("", f"NCBI taxon {t}"))[1].split("|")[-1].split("__", 1)[-1] + notes[t])
                  for t in tax_ids[:5]]
         return ", ".join(names) + (f" and {len(tax_ids) - 5} more" if len(tax_ids) > 5 else "")
 

@@ -187,7 +187,7 @@ async function send(form, data, busy = "Working…") {
   if (form.dataset.sending) return;
   const restoring = data.get("do") === "restore";  // what is typed is in the backup, not yet in the form
   if (dirty && !restoring && "keep" in form.dataset) backup(form);
-  // a comment is all this form has: once sent, there is nothing to stay for. If it is not taken, the copy above has it
+  // a comment is all this form has: while it is on its way there is nothing to stay for, and the copy above has it
   const typed = dirty;
   if (form.dataset.keep === "text") dirty = false;
   const key = backupKey(form), focused = document.activeElement, locked = [...form.elements].filter((x) => !x.disabled);
@@ -201,10 +201,10 @@ async function send(form, data, busy = "Working…") {
     res = await fetch(form.getAttribute("action"), { method: "POST", body: data, signal: stop.signal });
     html = await res.text();
   } catch {
-    dirty = typed;
     return say(form, stop.signal.aborted ? "No answer after a minute. What you typed is still here: try again."
       : "No connection. Nothing you typed is lost: try again when you are back online.");
   } finally {
+    dirty = typed;
     clearTimeout(timer);
     delete form.dataset.sending;
     form.removeAttribute("aria-busy");
@@ -212,7 +212,6 @@ async function send(form, data, busy = "Working…") {
     focused?.focus({ preventScroll: true });
   }
   if (!res.headers.get("content-type")?.startsWith("text/html")) {
-    dirty = typed;
     let why = "Something went wrong on the server. What you typed is still here: try again.";
     try { why = JSON.parse(html).detail || why; } catch { /* not for people */ }
     return say(form, why);

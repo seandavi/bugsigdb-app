@@ -324,7 +324,18 @@ def test_leaving_while_a_study_is_published(site, database, browser):
     rita.goto("/curate/study/90000025")
     rita.get_by_label("What Ana should know").fill("Well done")
     asked = []
-    rita.on("dialog", lambda d: asked.append(d.message))
+    rita.on("dialog", lambda d: asked.append(d.type))
+    # refused, so there is still something to lose
+    ana.get_by_text("History and comments").click()
+    ana.get_by_label("Add a comment").fill("Wait")
+    ana.get_by_role("button", name="Comment").click()
+    expect(ana.locator(".history")).to_contain_text("Wait")
+    rita.get_by_role("button", name="Approve and publish").click()
+    expect(rita.get_by_role("alert")).to_contain_text("has changed since you opened it")
+    rita.goto("/curate/study/90000025")
+    assert asked == ["beforeunload"]
+    asked.clear()
+    rita.get_by_role("button", name="Bring it back").click()
     hold, held = threading.Event(), threading.Event()
 
     async def rebuild_slowly() -> None:
