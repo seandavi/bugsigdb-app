@@ -311,6 +311,12 @@ def test_nothing_typed_is_lost(site, browser):
     page.goto("/curate")
     page.goto("/curate/study/90000004/experiment/new")
     expect(page.get_by_label("Group 1: the group of interest")).to_have_value("")
+    # bringing it back can fail too, and the page be closed again
+    page.context.set_offline(True)
+    page.get_by_role("button", name="Bring it back").click()
+    expect(page.locator(".savebar")).to_contain_text("No connection")
+    page.context.set_offline(False)
+    page.goto("/curate/study/90000004/experiment/new")
     page.get_by_role("button", name="Bring it back").click()
     expect(page.get_by_label("Group 1: the group of interest")).to_have_value("Cases")
     expect(page.get_by_label("asthma EFO:0000001")).to_be_checked()

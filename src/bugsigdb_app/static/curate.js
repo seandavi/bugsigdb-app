@@ -139,7 +139,6 @@ function keep(form) {
       const b = new URLSearchParams(old.content);
       if (old.version) b.set("version", old.version);
       b.append("do", "restore");
-      dirty = true;
       send(form, b);
     });
     (form.querySelector(".page-title") || form.firstElementChild).after(bar);
@@ -163,7 +162,8 @@ const say = (form, text) => { const s = form.querySelector("[data-status]"); if 
 // The form is locked meanwhile, since the answer replaces it; without an answer it is as it was.
 async function send(form, data, busy = "Working…") {
   if (form.dataset.sending) return;
-  if (dirty && "keep" in form.dataset) backup(form);
+  const restoring = data.get("do") === "restore";  // what is typed is in the backup, not yet in the form
+  if (dirty && !restoring && "keep" in form.dataset) backup(form);
   const key = backupKey(form), focused = document.activeElement, locked = [...form.elements].filter((x) => !x.disabled);
   form.dataset.sending = "1";
   form.setAttribute("aria-busy", "true");
@@ -194,6 +194,7 @@ async function send(form, data, busy = "Working…") {
   const done = res.redirected && ![...page.querySelectorAll("[data-keep]")].some((f) => backupKey(f) === key);
   if (done) store.set(key, null);
   if (done || res.redirected && !form.elements.next) dirty = false;
+  if (restoring) dirty = true;
   document.title = page.title;
   document.querySelector("main").replaceWith(page.querySelector("main"));
   if (done) history.pushState(null, "", res.url);

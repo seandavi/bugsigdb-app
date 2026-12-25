@@ -200,8 +200,10 @@ def version_token(version: dict[str, Any]) -> str:
 
 
 def opened(study: dict[str, Any], form: Form) -> dict[str, Any] | None:
-    """The version the form was opened from, None if it is gone."""
-    return next((v for v in study["versions"] if version_token(v) == form.one("version")), None)
+    """The version the form was opened from, None if that was in a draft discarded since."""
+    discarded = max((e["version"] for e in study["events"]
+                     if e["from_state"] in ("draft", "returned") and e["to_state"] == "published"), default=0)
+    return next((v for v in study["versions"] if v["n"] >= discarded and version_token(v) == form.one("version")), None)
 
 
 def since(study: dict[str, Any], before: Record, n: int | None) -> list[dict[str, Any]]:

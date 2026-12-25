@@ -213,3 +213,17 @@ def test_the_public_site_has_no_curation_pages(monkeypatch):
     client = TestClient(app)  # not started: its MCP server can only start once, in test_pages
     assert client.get("/curate").status_code == 404
     assert client.post("/curate/person", data={"person": "Ana"}).status_code == 404
+
+
+def test_a_form_opened_in_a_discarded_correction_is_not_for_the_next_one():
+    versions = [{"n": n, "at": datetime(2026, 1, n, tzinfo=UTC)} for n in range(1, 6)]
+    # published as 2, corrected as 3, discarded (4 is 2 again), corrected again as 5
+    events = [{"version": 2, "from_state": "submitted", "to_state": "published"},
+              {"version": 4, "from_state": "draft", "to_state": "published"}]
+
+    def opened(n: int):
+        return curate_web.opened({"versions": versions, "events": events},
+                                 Form(urlencode({"version": curate_web.version_token(versions[n - 1])})))
+
+    assert opened(3) is None
+    assert opened(5) == versions[4]
