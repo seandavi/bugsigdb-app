@@ -3,45 +3,55 @@
 A separate load from `load`, run after it (it counts what BugSigDB uses and names the IDs no ontology has):
 EFO, MONDO and UBERON through metacurator, the NCBI taxdump and the value enums through
 bugsigdb-curation-tools. Downloads and builds are cached under $BUGSIGDB_CACHE_DIR (~/.cache/bugsigdb),
-about 5 GB; delete the cache to refresh the ontologies. Built in staging and swapped in, like `bsdb`.
+about 4 GB; delete the cache to refresh the ontologies (table `ontology` says which were loaded). Built in
+staging and swapped in, like `bsdb`.
 
     just vocab
 """
 
 import asyncio
 import datetime
+import gzip
+import hashlib
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 from collections import Counter, defaultdict
+from contextlib import closing
+from pathlib import Path
 
 import asyncpg
 import duckdb
+import httpx
 import yaml
-from bugsigdb_curation.taxonomy.build import NCBI_TAXDUMP_ARCHIVE_URL_TEMPLATE, build_taxonomy_db, download_taxdump
-from bugsigdb_curation.taxonomy.paths import default_cache_root, default_dumps_dir, resolve_db_path
+from bugsigdb_curation.taxonomy.build import NCBI_TAXDUMP_ARCHIVE_URL_TEMPLATE, build_taxonomy_db
+from bugsigdb_curation.taxonomy.paths import default_cache_root, resolve_db_path
 from bugsigdb_curation.validate import default_schema_path
 from metacurator.grounding import LocalDuckDBBackend
 
 from bugsigdb_app.load import parse_conditions
-from bugsigdb_app.vocab import TAXON_TYPOS, norm
+from bugsigdb_app.vocab import PREFIX, TAXON_TYPOS, norm
 
 # metacurator's own default (the bbop-sqlite bucket) now answers 403
 SEMSQL_URL = "https://semanticsql.berkeleybop.io"
 ONTOLOGIES = ["efo", "mondo", "uberon"]
-NCBI_RELEASE = "2026-07-01"
+NCBI_RELEASE = "2026-10-01"
+NCBI_SHA256 = "d744af371c0b9fc7269d80b49546b6ac4c9ddc52a2fd97bcbfd02783edb5c9eb"  # of its taxdmp zip
 # the kinds of ID BugSigDB uses for conditions; the rest of what EFO imports (genes, proteins, ...) is left out
 # (an ID of another kind that BugSigDB does use is kept too)
 CONDITION_PREFIXES = {"EFO", "MONDO", "HP", "OBA", "CHEBI", "GO", "NCBITAXON", "CL", "ORPHANET", "OBI", "PATO",
                       "XCO", "PO", "GSSO", "BTO", "ENVO", "IDOMAL", "MP", "NCIT", "EXO"}
 # field -> enum in the curation schema; location, matched_on and confounders have none
-ENUMS = {"study_design": "StudyDesignEnum", "sequencing_type": "SequencingTypeEnum",
+ENUMS = {"design": "StudyDesignEnum", "sequencing_type": "SequencingTypeEnum",
          "platform": "SequencingPlatformEnum", "transformation": "DataTransformationEnum",
          "test": "StatisticalTestEnum", "quality_control": "QualityControlTagEnum",
          **dict.fromkeys(("pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness"),
                          "AlphaDiversityChangeEnum")}
 EXPERIMENT_VALUES = ["sequencing_type", "platform", "transformation", "test", "matched_on", "confounders",
-                     "location", "pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness"]# NCBI files many outdated names only with who named them: "Clostridium difficile (Hall and O'Toole 1935) ..."
+                     "location", "pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness"]
+# NCBI files many outdated names only with who named them: "Clostridium difficile (Hall and O'Toole 1935) ..."
 CITED = re.compile(r"""^((?:Candidatus )?\[?[A-Z][a-z]+\]?(?: [a-z][a-z-]+)*(?: subsp\. [a-z-]+)?)"""
                    r"""\s+(?:corrig\. )?\(?["']?[A-Z][a-z'].*\b(?:1[789]|20)\d\d\)?$""")
 
@@ -65,6 +75,9 @@ create table taxon_name (
     host boolean not null, n_used integer not null, n_host integer not null
 );
 create table merged (old_tax_id integer primary key, tax_id integer not null);
+create table ontology (  -- their URLs carry no version: what this load read
+    name text primary key, version text, sha256 text not null  -- of the unpacked .db file
+);
 create table allowed (field text not null, value text not null, n integer not null, primary key (field, value));
 """
 
@@ -101,39 +114,80 @@ def curie(raw: str) -> str:
     return prefix + sep + local
 
 
-def ontology_terms(cache) -> tuple[dict[str, tuple], dict[str, set[str]]]:
-    """{id: (label, obsolete, replaced_by)} and {id: synonyms} from EFO, MONDO and UBERON."""
-    backend = LocalDuckDBBackend(cache, base_url=SEMSQL_URL)
-    backend.ensure(ONTOLOGIES)
+def download(url: str, path: Path) -> None:
+    with httpx.stream("GET", url, follow_redirects=True, timeout=300) as response, path.open("wb") as f:
+        response.raise_for_status()
+        for chunk in response.iter_bytes():
+            f.write(chunk)
+
+
+def sha256(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def query_sqlite(path: Path, sql: str) -> list[tuple]:
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        return db.execute(sql).fetchall()
+
+
+def ontology_version(path: Path) -> str | None:
+    found = query_sqlite(path, "select object from statements where predicate = 'owl:versionIRI'")
+    return found[0][0] if found else None
+
+
+def ontology_file(cache: Path, name: str) -> Path:
+    """The ontology's semantic-sql file in the cache, downloaded if missing. It gets there only once whole
+    (gzip checks that) and readable."""
+    path = cache / f"{name}.db"
+    if not path.exists():
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            packed, unpacked = Path(tmp, "packed"), Path(tmp, "unpacked")
+            download(f"{SEMSQL_URL}/{name}.db.gz", packed)
+            with gzip.open(packed) as source, unpacked.open("wb") as target:
+                shutil.copyfileobj(source, target)
+            ontology_version(unpacked)
+            unpacked.replace(path)
+    return path
+
+
+def ontology_terms(files: dict[str, Path]) -> tuple[dict[str, tuple], dict[str, set[str]]]:
+    """{id: (label, obsolete, replaced_by)} and {id: synonyms} from the ontologies' files."""
+    with tempfile.TemporaryDirectory() as tmp:  # metacurator would take a half-built store for a whole one
+        for path in files.values():
+            Path(tmp, path.name).symlink_to(path.resolve())
+        backend = LocalDuckDBBackend(tmp)
+        backend.ensure(list(files))
+        rows = backend.con.execute("select ontology, curie, label, obsolete, replaced_by from terms").fetchall()
+        synonym_rows = backend.con.execute("select curie, synonym from synonyms").fetchall()
+        backend.con.close()
     # metacurator keeps replacements that are IRIs or CURIEs as objects; EFO also writes them as literals
-    literal = {}
-    for onto in ONTOLOGIES:
-        db = sqlite3.connect(f"file:{cache / onto}.db?mode=ro", uri=True)
-        literal |= {curie(s): curie(v) for s, v in db.execute(
-            "select subject, value from statements where predicate = 'IAO:0100001' and value is not null")}
-        db.close()
+    literal = {curie(s): curie(v) for path in files.values() for s, v in query_sqlite(
+        path, "select subject, value from statements where predicate = 'IAO:0100001' and value is not null")}
     terms, synonyms = {}, defaultdict(set)
-    rows = backend.con.execute("select ontology, curie, label, obsolete, replaced_by from terms").fetchall()
     # an ID's own ontology speaks for it over another's copy
     for onto, raw, label, obsolete, replaced in sorted(rows, key=lambda r: (r[0] != r[1].split(":")[0].lower(), r[0])):
         term_id = curie(raw)
         replaced = (curie(replaced) if replaced else literal.get(term_id)) if obsolete else None
         terms.setdefault(term_id, (label, obsolete, replaced))
-    for raw, synonym in backend.con.execute("select curie, synonym from synonyms").fetchall():
+    for raw, synonym in synonym_rows:
         synonyms[curie(raw)].add(synonym)
-    backend.con.close()
     return terms, synonyms
 
 
-def taxonomy_path():
+def taxonomy_path() -> Path:
     """The built taxonomy DuckDB ($BUGSIGDB_TAXONOMY_DB or the cached release), built first if missing."""
     path = resolve_db_path(None, NCBI_RELEASE)
     if not path.exists():
-        archive = download_taxdump(default_dumps_dir(NCBI_RELEASE) / f"taxdmp_{NCBI_RELEASE}.zip",
-                                   release=NCBI_RELEASE)
-        build_taxonomy_db(archive, path, release=NCBI_RELEASE,
-                          source=NCBI_TAXDUMP_ARCHIVE_URL_TEMPLATE.format(release=NCBI_RELEASE),
-                          build_timestamp=datetime.datetime.now(datetime.UTC).isoformat())
+        url = NCBI_TAXDUMP_ARCHIVE_URL_TEMPLATE.format(release=NCBI_RELEASE)
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp, "taxdmp.zip")
+            download(url, archive)
+            if (found := sha256(archive)) != NCBI_SHA256:
+                raise ValueError(f"{url}: expected SHA-256 {NCBI_SHA256}, got {found}")
+            build_taxonomy_db(archive, path, release=NCBI_RELEASE, source=url,  # appears at `path` only once built
+                              build_timestamp=datetime.datetime.now(datetime.UTC).isoformat())
     return path
 
 
@@ -151,7 +205,7 @@ async def usage(conn: asyncpg.Connection) -> dict:
         select st.tax_id, array_agg(distinct s.study_id || '/' || s.experiment_id) as experiments
         from bsdb.signature_taxon st join bsdb.signature s using (bsdb_id) group by 1""")
     values = defaultdict(Counter)
-    for field, sql in [("study_design", "select design from bsdb.study"),
+    for field, sql in [("design", "select design from bsdb.study"),
                        ("quality_control", """select max(row->>'Quality control tag') from bsdb.source_row
                                               group by split_part(bsdb_id, '/', 1)"""),
                        *((f, f"select {f} from bsdb.experiment") for f in EXPERIMENT_VALUES)]:
@@ -210,22 +264,34 @@ def taxon_rows(path, used: dict) -> dict:
                           where name_class not in ('authority', 'type material')""").fetchall()
     db.close()
 
+    scientific = {t: n for t, n, c in names if c == "scientific name"}
+
+    # The dump joins names with '|' and lists with ',' and ';', so a taxon whose path has one in a name can't be
+    # written there: it is left out, and what is below it (if that can be) hangs from the nearest taxon kept.
     children = defaultdict(list)
-    for tax_id, parent, _ in nodes:
-        children[parent].append(tax_id)
-    hosts, todo = set(), [2759]  # Eukaryota
+    for tax_id, parent, rank in nodes:
+        if tax_id != parent:
+            children[parent].append((tax_id, rank))
+    kept, hosts, todo = {}, set(), [(1, "no rank", 1, False, True)]
     while todo:
-        tax_id = todo.pop()
-        hosts.add(tax_id)
-        todo += children.get(tax_id, [])
+        tax_id, rank, parent, host, writable = todo.pop()
+        clean = not re.search("[,;|]", scientific[tax_id])
+        host = host or tax_id == 2759  # Eukaryota
+        if writable and clean:
+            kept[tax_id] = (parent, rank)
+            if host:
+                hosts.add(tax_id)
+        below = tax_id if tax_id in kept else parent
+        # only ranked ancestors are written
+        todo += [(t, r, below, host, writable and (clean or rank not in PREFIX)) for t, r in children[tax_id]]
+    print(f"{len(nodes) - len(kept)} NCBI taxa left out: a comma, semicolon or bar in their lineage")
 
     experiments = defaultdict(set)
     for tax_id, ids in used["taxa"].items():
         experiments[merged.get(tax_id, tax_id)] |= ids
-    scientific = {t: n for t, n, c in names if c == "scientific name"}
-    gone = sorted(set(experiments) - set(scientific))
+    gone = sorted(set(experiments) - set(kept))
     if gone:
-        print(f"{len(gone)} taxa used in BugSigDB are not in this NCBI taxdump: {gone}")
+        print(f"{len(gone)} taxa used in BugSigDB are not in this NCBI taxdump, or left out: {gone}")
 
     by_norm = defaultdict(list)
     wanted = {norm(h) for h in used["hosts"]}
@@ -241,9 +307,10 @@ def taxon_rows(path, used: dict) -> dict:
 
     n_used = {t: len(ids) for t, ids in experiments.items()}
     return {
-        "taxon": [(t, p, scientific[t], rank, t in hosts, n_used.get(t, 0), n_host.get(t, 0)) for t, p, rank in nodes],
+        "taxon": [(t, p, scientific[t], rank, t in hosts, n_used.get(t, 0), n_host.get(t, 0))
+                  for t, (p, rank) in kept.items()],
         "taxon_name": ((t, name, norm(name), c == "scientific name", c in ("includes", "in-part"), t in hosts,
-                        n_used.get(t, 0), n_host.get(t, 0)) for t, name, c in with_bare_names(names)),
+                        n_used.get(t, 0), n_host.get(t, 0)) for t, name, c in with_bare_names(names) if t in kept),
         "merged": list(merged.items()),
         "unnamed_hosts": unnamed,
     }
@@ -262,16 +329,17 @@ def allowed_rows(used: dict) -> list[tuple[str, str, int]]:
 
 
 async def main() -> None:
-    cache = default_cache_root() / "ontology"
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
     try:
         used = await usage(conn)
-        terms, term_names = term_rows(used, *ontology_terms(cache))
+        files = {name: ontology_file(default_cache_root() / "ontology", name) for name in ONTOLOGIES}
+        terms, term_names = term_rows(used, *ontology_terms(files))
         taxa = taxon_rows(taxonomy_path(), used)
         for host, n in taxa.pop("unnamed_hosts").items():
             terms.append(("host_species", host, host, False, None, n))
             term_names.append(("host_species", host, host, norm(host), True, n))
-        tables = {"term": terms, "term_name": term_names, "allowed": allowed_rows(used), **taxa}
+        tables = {"term": terms, "term_name": term_names, "allowed": allowed_rows(used), **taxa,
+                  "ontology": [(name, ontology_version(path), sha256(path)) for name, path in files.items()]}
         async with conn.transaction():
             await conn.execute("drop schema if exists vocab_staging cascade; create schema vocab_staging; "
                                "set local search_path = vocab_staging")

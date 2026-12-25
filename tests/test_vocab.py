@@ -4,19 +4,23 @@ Needs the `vocab` dependency group and a Postgres server (`just test`); nothing 
 """
 
 import asyncio
+import gzip
+import hashlib
 import os
+import shutil
 import sqlite3
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import asyncpg
 import pytest
 
-from bugsigdb_app import vocab
+from bugsigdb_app import load, records, vocab
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
 pytest.importorskip("metacurator", reason="needs the vocab dependency group")
-
-TEST_DB = "bsdb_vocab_test"
 
 # (tax_id, parent, rank, scientific name, *(class, other name))
 TAXA = [
@@ -31,20 +35,31 @@ TAXA = [
     (216851, 1239, "genus", "Faecalibacterium"),
     (853, 216851, "species", "Faecalibacterium prausnitzii"),
     (2759, 131567, "domain", "Eukaryota"),
-    (55087, 2759, "genus", "Bacillus"),
+    (33208, 2759, "kingdom", "Metazoa"),
+    (55087, 33208, "genus", "Bacillus"),
+    (629395, 33208, "genus", "Bacteria <walking sticks>", ("synonym", "Bacteria")),
+    (203693, 2, "class", "Nitrospiria", ("synonym", "Nitrospira")),
+    (1234, 203693, "genus", "Nitrospira"),
     (9604, 2759, "family", "Hominidae"),
     (207598, 9604, "subfamily", "Homininae"),
     (9606, 207598, "species", "Homo sapiens", ("genbank common name", "human")),
 ]
 MERGED = [(999, 853)]
+# a name with a comma can't be written in the dump, nor can what is below it if the name is of a rank that is written
+UNWRITABLE = [
+    (41514, 1239, "no rank", "Salmonella enterica subsp. arizonae serovar 62:z4,z23:-"),
+    (2900549, 2, "genus", "Pseudoacaryochloris (ex S.Mehda & P.Mateo, 2023)"),
+    (2900551, 2900549, "species", "Pseudoacaryochloris sahariensis"),
+]
+BELOW_UNWRITABLE = (882884, 41514, "strain", "Salmonella enterica str. RSK2980")
 
 
 def write_taxdump(folder):
     def write(name, rows):
         (folder / name).write_text("".join("\t|\t".join(map(str, r)) + "\t|\n" for r in rows))
 
-    write("nodes.dmp", [(t, p, rank) for t, p, rank, *_ in TAXA])
-    write("names.dmp", [(t, n, "", c) for t, _, _, name, *others in TAXA
+    write("nodes.dmp", [(t, p, rank) for t, p, rank, *_ in [*TAXA, *UNWRITABLE, BELOW_UNWRITABLE]])
+    write("names.dmp", [(t, n, "", c) for t, _, _, name, *others in [*TAXA, *UNWRITABLE, BELOW_UNWRITABLE]
                         for c, n in [("scientific name", name), *others]])
     write("merged.dmp", MERGED)
 
@@ -53,6 +68,7 @@ def write_ontology(path, statements):
     db = sqlite3.connect(path)
     db.execute("create table statements (subject text, predicate text, object text, value text)")
     db.execute("create table edge (subject text, predicate text, object text)")
+    db.execute("insert into statements values ('o', 'owl:versionIRI', ?, null)", [f"{path.stem}/releases/1"])
     db.executemany("insert into statements values (?, ?, null, ?)", statements)
     db.commit()
     db.close()
@@ -83,11 +99,31 @@ insert into signature_taxon values ('bsdb:1/1/1', 999), ('bsdb:2/1/1', 853), ('b
 """
 
 
+async def execute(database_url, *statements):
+    conn = await asyncpg.connect(database_url)
+    try:
+        for sql in statements:
+            await conn.execute(sql)
+    finally:
+        await conn.close()
+
+
+@contextmanager
+def new_database():
+    """The URL of a database of this run's own, dropped afterward."""
+    server, name = os.environ["DATABASE_URL"], f"bsdb_vocab_test_{uuid.uuid4().hex}"
+    asyncio.run(execute(server, f"create database {name}"))
+    try:
+        yield urlsplit(server)._replace(path=f"/{name}").geturl()
+    finally:
+        asyncio.run(execute(server, f"drop database {name} with (force)"))
+
+
 @pytest.fixture(scope="module")
 def url(tmp_path_factory):
     from bugsigdb_curation.taxonomy.build import build_taxonomy_db
 
-    from bugsigdb_app import load, vocab_load
+    from bugsigdb_app import vocab_load
 
     tmp = tmp_path_factory.mktemp("vocab")
     write_taxdump(tmp)
@@ -95,27 +131,14 @@ def url(tmp_path_factory):
     (tmp / "ontology").mkdir()
     for name, statements in ONTOLOGIES.items():
         write_ontology(tmp / "ontology" / f"{name}.db", statements)
-    server = os.environ["DATABASE_URL"]
-    test_url = urlsplit(server)._replace(path=f"/{TEST_DB}").geturl()
-
-    async def run(database_url, *statements):
-        conn = await asyncpg.connect(database_url)
-        try:
-            for sql in statements:
-                await conn.execute(sql)
-        finally:
-            await conn.close()
-
-    drop = f"drop database if exists {TEST_DB} with (force)"
-    asyncio.run(run(server, drop, f"create database {TEST_DB}"))
-    with pytest.MonkeyPatch.context() as env:
+    with new_database() as test_url, pytest.MonkeyPatch.context() as env:
         env.setenv("DATABASE_URL", test_url)
         env.setenv("BUGSIGDB_CACHE_DIR", str(tmp))
         env.setenv("BUGSIGDB_TAXONOMY_DB", str(tmp / "taxonomy.duckdb"))
-        asyncio.run(run(test_url, "create schema bsdb; set search_path = bsdb; " + load.SCHEMA + BSDB))
+        asyncio.run(execute(test_url, "create schema bsdb; set search_path = bsdb; " + load.SCHEMA + BSDB))
         asyncio.run(vocab_load.main())
-    yield test_url
-    asyncio.run(run(server, drop))
+        env.undo()
+        yield test_url
 
 
 @pytest.fixture
@@ -123,6 +146,44 @@ async def db(url):
     pool = await asyncpg.create_pool(url, min_size=1, max_size=2)
     yield pool
     await pool.close()
+
+
+def test_each_run_has_its_own_database():
+    with new_database() as one, new_database() as other:
+        asyncio.run(execute(one, "select 1"))
+        asyncio.run(execute(other, "select 1"))
+
+
+def test_a_broken_download_is_not_kept(tmp_path, monkeypatch):
+    from bugsigdb_app import vocab_load
+
+    write_ontology(tmp_path / "mondo", ONTOLOGIES["mondo"])
+    ontology = gzip.compress((tmp_path / "mondo").read_bytes())
+    (tmp_path / "dump").mkdir()
+    write_taxdump(tmp_path / "dump")
+    taxdump = Path(shutil.make_archive(str(tmp_path / "taxdmp"), "zip", tmp_path / "dump")).read_bytes()
+    sent = [ontology[:-100], ontology, taxdump + b"changed", taxdump]
+    monkeypatch.setattr(vocab_load, "download", lambda url, path: path.write_bytes(sent.pop(0)))
+    monkeypatch.setattr(vocab_load, "NCBI_SHA256", hashlib.sha256(taxdump).hexdigest())
+    monkeypatch.setenv("BUGSIGDB_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("BUGSIGDB_TAXONOMY_DB", raising=False)
+
+    cache = tmp_path / "cache" / "ontology"
+    with pytest.raises(EOFError):
+        vocab_load.ontology_file(cache, "mondo")
+    assert list(cache.iterdir()) == []
+    assert vocab_load.ontology_version(vocab_load.ontology_file(cache, "mondo")) == "mondo/releases/1"
+    assert [p.name for p in cache.iterdir()] == ["mondo.db"]
+    with pytest.raises(ValueError, match="SHA-256"):
+        vocab_load.taxonomy_path()
+    assert list((tmp_path / "cache" / "taxonomy").iterdir()) == []
+    assert vocab_load.taxonomy_path().exists()
+
+
+async def test_the_load_records_which_ontologies_it_read(db):
+    rows = await db.fetch("select * from vocab.ontology order by name")
+    assert [(r["name"], r["version"]) for r in rows] == [(n, f"{n}/releases/1") for n in ("efo", "mondo", "uberon")]
+    assert all(len(r["sha256"]) == 64 for r in rows)
 
 
 async def ids(db, kind, q):
@@ -168,16 +229,34 @@ async def test_search_taxa(db):
     assert await vocab.search_taxa(db, "424242") == []
 
 
+async def matches(db, *lines):
+    return [(r["status"], [c["tax_id"] for c in r["candidates"]]) for r in await vocab.match_taxa(db, list(lines))]
+
+
 async def test_match_taxa(db):
     lines = ["g__Faecalibacterium", "Faecalibacterium_prausnitzii", "k__Bacteria|p__Firmicutes|g__Bacillus",
              "Bacillus", "p__Firmicutes", "Clostridium difficile", "999", "Clostridium sp. HMSC19D05",
              "g__Faecalibacterium;s__prausnitzii", "Faecalibacterium prausnitzi", "s__", "424242"]
-    got = [(r["input"], r["status"], [c["tax_id"] for c in r["candidates"]][:2])
-           for r in await vocab.match_taxa(db, lines)]
-    assert got == list(zip(lines, *zip(
+    assert [r["input"] for r in await vocab.match_taxa(db, lines)] == lines
+    assert [(status, found[:2]) for status, found in await matches(db, *lines)] == [
         ("exact", [216851]), ("exact", [853]), ("exact", [1386]), ("ambiguous", [1386, 55087]), ("synonym", [1239]),
         ("synonym", [1496]), ("synonym", [853]), ("none", [1496]), ("exact", [853]), ("none", [853]),
-        ("none", []), ("none", [])), strict=True))
+        ("none", []), ("none", [])]
+
+
+async def test_taxa_the_dump_cannot_write_are_left_out(db):
+    left_out = [t for t, *_ in UNWRITABLE]
+    assert await vocab.lineage(db, left_out) == {}
+    assert await matches(db, *map(str, left_out)) == [("none", [])] * 3
+    assert [await vocab.search_taxa(db, str(t)) for t in left_out] == [[]] * 3
+    assert await ids(db, "host_species", "sahariensis") == []
+    assert not {t["tax_id"] for t in await vocab.search_taxa(db, "Pseudoacaryochloris sahariensis")} & set(left_out)
+    every = [r["tax_id"] for r in await db.fetch("select tax_id from vocab.taxon")]
+    assert sorted(every) == sorted(t for t, *_ in [*TAXA, BELOW_UNWRITABLE])
+    paths = await vocab.lineage(db, every)
+    assert paths[882884][0] == "2|1239|882884"
+    parsed = load.parse_taxa(";".join(i for i, _ in paths.values()), ",".join(n for _, n in paths.values()))
+    assert [p[-1][0] for p in parsed] == list(paths)
 
 
 async def test_lineage_writes_what_the_dump_does(db):
@@ -189,7 +268,7 @@ async def test_lineage_writes_what_the_dump_does(db):
 
 async def test_allowed_most_used_first(db):
     assert (await vocab.allowed(db, "test"))[:2] == ["LEfSe", "T-Test"]
-    assert (await vocab.allowed(db, "study_design"))[:2] == ["case-control", "meta-analysis"]
+    assert (await vocab.allowed(db, "design"))[:2] == ["case-control", "meta-analysis"]
     assert await vocab.allowed(db, "location") == ["China", "Korea, Republic of"]
     assert await vocab.allowed(db, "matched_on") == ["age", "sex"]
     assert await vocab.allowed(db, "confounders") == ["sex", "age"]
@@ -198,3 +277,5 @@ async def test_allowed_most_used_first(db):
     assert "Retracted paper" in await vocab.allowed(db, "quality_control")
     with pytest.raises(ValueError):
         await vocab.allowed(db, "nonsense")
+    fields = {r["field"] for r in await db.fetch("select distinct field from vocab.allowed")}
+    assert fields <= records.STUDY_FIELDS.keys() | records.EXPERIMENT_FIELDS.keys()

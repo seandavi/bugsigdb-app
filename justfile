@@ -21,7 +21,7 @@ load:
 reset:
     set -a && . ./snapshot.env && uv run python -m bugsigdb_app.load
 
-# Ontology terms, NCBI taxa and allowed values for the forms; run after `load` (~5 GB cache on first run)
+# Ontology terms, NCBI taxa and allowed values for the forms; run after `load` (~4 GB cache on first run)
 vocab:
     uv run --group vocab python -m bugsigdb_app.vocab_load
 
