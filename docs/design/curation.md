@@ -19,9 +19,8 @@ keeps the fuller row and reports how many it dropped (4 of 17,839 in the pinned 
 goes through the same `build_bsdb` as the public dump. No page needs to know that curation exists,
 apart from the sandbox label (`study.origin`).
 
-**Labeling.** A query that shows or counts studies says which are sandbox ones in the same SQL statement
-(`queries.SANDBOX`), so a rebuild between two statements can't unlabel anything. The export (`export.py`)
-follows `rebuild`: a published study's rows replace BugSigDB's rows of the same ID.
+**Labeling.** A query that shows or counts studies also says which are sandbox ones (`queries.SANDBOX`). The export
+(`export.py`) follows `rebuild`: a published study's rows replace BugSigDB's rows of the same ID.
 
 **One rebuild path, one lock.** Fetching stores source data; `rebuild()` then takes a Postgres advisory
 lock, reads the source rows and the published versions, builds, and swaps, in one transaction. Approval
@@ -30,6 +29,24 @@ Everything that changes a study being curated takes the same lock first, because
 tables and marks overtaken studies: in different orders, the two could deadlock.
 bugphyzz traits are kept whole in the source data, because a new study can bring in new taxa.
 The source data lives in `bsdb.source_*`, which a rebuild moves along unchanged.
+
+**Readers see one rebuild, and can't deadlock with it.** Every page, API answer and export reads in one
+repeatable-read transaction (`queries.snapshot`) that first locks `bsdb.study` (`access share`). The swap starts by
+locking that same table exclusively. The lock comes before the snapshot, because an older snapshot would find the new
+tables empty. A deadlock needs a reader and a swap that each hold what the other wants, and that can't happen:
+
+- A reader waiting for that lock holds no other. A reader that has it keeps the swap waiting at its first step.
+- That includes readers with a single statement: a search locks several tables, one after the other.
+- Before the swap, a rebuild takes no lock that a reader waits for. This is why a refresh doesn't drop the old source
+  tables when it stores new ones: it renames the schema they are in to `retired`, which locks no table, and the swap
+  drops it. Dropping them first, a refresh would hold `source_study` for seconds and then want `study`, while the page
+  of a corrected study holds `study` and wants `source_study`.
+- Swaps take turns with each other, with `curation.py` and with the vocabulary load, by the advisory lock.
+  `curation.get` and `queue` read without either lock, but only one table of `bsdb`, so they can wait for a swap or keep
+  it waiting, not both.
+
+New code that reads `bsdb` has to go through `snapshot`, or hold the advisory lock, but not take the second inside the
+first. Readers wait for the swap alone, not for the build, and for any reader the swap itself has to wait for.
 
 **Two schemas.** `bsdb` is disposable: every load drops and rebuilds it. `curation` is never dropped by a load.
 

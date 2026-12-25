@@ -75,11 +75,10 @@ def render(request: Request, name: str, status: int = 200, **ctx):
 
 @router.get("/")
 async def home(request: Request):
-    pool = request.app.state.pool
-    return render(request, "home.html",
-                  stats=await queries.stats(pool),
-                  genera=await queries.top_taxa(pool, "genus", 12),
-                  species=await queries.top_taxa(pool, "species", 12))
+    async with queries.snapshot(request.app.state.pool) as c:
+        read = {"stats": await queries.stats(c), "genera": await queries.top_taxa(c, "genus", 12),
+                "species": await queries.top_taxa(c, "species", 12)}
+    return render(request, "home.html", **read)
 
 
 KIND_LABELS = {"taxon": "Taxa", "condition": "Conditions", "study": "Studies"}

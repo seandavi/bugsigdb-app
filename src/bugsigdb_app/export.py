@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 
 from bugsigdb_app import curation
 from bugsigdb_app.load import parse_bsdb_id
+from bugsigdb_app.queries import snapshot
 from bugsigdb_app.records import HEADER, Row, to_rows
 
 router = APIRouter()
@@ -21,9 +22,7 @@ router = APIRouter()
 async def export_rows(pool: asyncpg.Pool, sandbox_only: bool = False) -> tuple[list[str], list[Row]]:
     """The IDs of the sandbox studies, and the rows, both from one snapshot. The rows are what `load.rebuild`
     builds the site from: a study published here takes the place of BugSigDB's rows of the same ID."""
-    async with pool.acquire() as c, c.transaction(isolation="repeatable_read"):
-        # Before the snapshot: a refresh makes these tables anew, and an older snapshot would see them empty
-        await c.execute("lock table bsdb.source_row, bsdb.source_study in access share mode")
+    async with snapshot(pool) as c:
         published = await curation.published(c)
         source = [] if sandbox_only else await c.fetch("select bsdb_id, row from bsdb.source_row order by ord")
     sandbox = {study_id for study_id, _, _ in published}

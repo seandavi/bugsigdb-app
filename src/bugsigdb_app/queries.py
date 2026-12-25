@@ -5,14 +5,34 @@ species. bsdb.taxon_ancestor (closure, self at depth 0) makes that one join.
 
 Studies published here have origin 'sandbox'. They count like any other, so whatever shows them or counts them
 also says so: `origin` on a study or signature, `n_sandbox_*` beside a count.
+
+A rebuild replaces every table here, so read them only in a `snapshot`.
 """
 
 import math
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import quote
 
 import asyncpg
+
+
+@asynccontextmanager
+async def snapshot(pool: asyncpg.Pool) -> AsyncIterator[asyncpg.Connection]:
+    """A connection on which every query sees the same rebuild. The lock is the one `load.SWAP` starts with: taken
+    before anything else, so that a reader is wholly before a swap or wholly after it and the two can't deadlock,
+    and before the snapshot, which would otherwise find the new tables empty."""
+    async with pool.acquire() as c, c.transaction(isolation="repeatable_read", readonly=True):
+        await c.execute("lock table bsdb.study in access share mode")
+        yield c
+
+
+async def _fetch(pool: asyncpg.Pool, sql: str, *args: Any) -> list[asyncpg.Record]:
+    async with snapshot(pool) as c:
+        return await c.fetch(sql, *args)
+
 
 # signatures in the subtree of $1, one row per (signature, linked taxon)
 SUBTREE = """
@@ -23,7 +43,7 @@ SUBTREE = """
 """
 
 
-# `study_id = SANDBOX` in the same statement as what it labels, so a rebuild can't come between the two
+# `study_id = SANDBOX`: is it a sandbox study?
 SANDBOX = "any(array(select study_id from bsdb.study where origin = 'sandbox'))"
 
 
@@ -61,7 +81,7 @@ async def _original_url(c, study_id: str) -> str | None:
 
 async def get_taxon(pool: asyncpg.Pool, tax_id: int, signature_limit: int = 100) -> dict[str, Any] | None:
     """A taxon card: lineage, children, signature summary and list (own and descendants'), traits."""
-    async with pool.acquire() as c:
+    async with snapshot(pool) as c:
         taxon = await c.fetchrow(f"""
             select tax_id, name, rank, n_signatures, n_studies, n_increased, n_decreased, {N_SANDBOX_SIGNATURES},
                    coalesce(sandbox.studies, 0) as n_sandbox_studies
@@ -130,7 +150,7 @@ async def get_taxon(pool: asyncpg.Pool, tax_id: int, signature_limit: int = 100)
 
 async def search_taxa(pool: asyncpg.Pool, q: str, limit: int = 20) -> list[dict[str, Any]]:
     """Taxa whose name contains `q` (case-insensitive) or with that NCBI ID, most-studied first."""
-    return rows(await pool.fetch(f"""
+    return rows(await _fetch(pool, f"""
         select tax_id, name, rank, n_signatures as signatures, n_increased, n_decreased,
                {N_SANDBOX_SIGNATURES}
         from bsdb.taxon left join {SANDBOX_TAXA} using (tax_id)
@@ -140,14 +160,14 @@ async def search_taxa(pool: asyncpg.Pool, q: str, limit: int = 20) -> list[dict[
         limit $2""", q.strip(), limit))
 
 
-async def top_taxa(pool: asyncpg.Pool, rank: str, limit: int = 12) -> list[dict[str, Any]]:
-    return rows(await pool.fetch(f"""
+async def top_taxa(c: asyncpg.Connection, rank: str, limit: int = 12) -> list[dict[str, Any]]:
+    return rows(await c.fetch(f"""
         select tax_id, name, rank, n_signatures, n_studies, n_increased, n_decreased, {N_SANDBOX_SIGNATURES}
         from bsdb.taxon left join {SANDBOX_TAXA} using (tax_id) where rank = $1 order by n_signatures desc limit $2""", rank, limit))
 
 
-async def stats(pool: asyncpg.Pool) -> dict[str, int]:
-    return dict(await pool.fetchrow(f"""
+async def stats(c: asyncpg.Connection) -> dict[str, int]:
+    return dict(await c.fetchrow(f"""
         select (select count(*) from bsdb.signature where study_id = {SANDBOX}) as n_sandbox_signatures,
                (select count(distinct study_id) from bsdb.signature where study_id = {SANDBOX}) as n_sandbox_studies,
                (select count(*) from bsdb.taxon) as taxa,
@@ -194,7 +214,7 @@ async def _taxa_for(c, bsdb_ids: list[str]) -> dict[str, list[dict]]:
 
 async def get_study(pool: asyncpg.Pool, study_id: str) -> dict[str, Any] | None:
     """A study with its experiments, each with conditions and signatures (with taxa)."""
-    async with pool.acquire() as c:
+    async with snapshot(pool) as c:
         study = await c.fetchrow("select * from bsdb.study where study_id = $1", study_id)
         if study is None:
             return None
@@ -216,7 +236,7 @@ async def get_study(pool: asyncpg.Pool, study_id: str) -> dict[str, Any] | None:
 
 async def get_experiment(pool: asyncpg.Pool, study_id: str, experiment_id: int) -> dict[str, Any] | None:
     """An experiment: groups, methods, diversity, conditions, and its signatures with taxa."""
-    async with pool.acquire() as c:
+    async with snapshot(pool) as c:
         e = await c.fetchrow("select * from bsdb.experiment where study_id = $1 and experiment_id = $2",
                              study_id, experiment_id)
         if e is None:
@@ -242,7 +262,7 @@ async def get_signature(pool: asyncpg.Pool, study_id: str, experiment_id: int, s
                         similar_limit: int = 10) -> dict[str, Any] | None:
     """A signature with its taxa, its experiment and study, and the most similar signatures (Jaccard)."""
     bsdb_id = f"bsdb:{study_id}/{experiment_id}/{signature_id}"
-    async with pool.acquire() as c:
+    async with snapshot(pool) as c:
         s = await c.fetchrow("select * from bsdb.signature where bsdb_id = $1", bsdb_id)
         if s is None:
             return None
@@ -278,7 +298,7 @@ async def get_signature(pool: asyncpg.Pool, study_id: str, experiment_id: int, s
 
 async def search_studies(pool: asyncpg.Pool, q: str = "", limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     """Studies whose title, authors, journal, PMID or DOI contain `q`; newest first."""
-    return rows(await pool.fetch("""
+    return rows(await _fetch(pool, """
         select st.study_id, st.name, st.title, st.authors, st.journal, st.year, st.pmid, st.origin,
                (select count(*) from bsdb.experiment e where e.study_id = st.study_id) as n_experiments,
                (select count(*) from bsdb.signature s where s.study_id = st.study_id) as n_signatures
@@ -290,7 +310,7 @@ async def search_studies(pool: asyncpg.Pool, q: str = "", limit: int = 50, offse
 
 async def list_conditions(pool: asyncpg.Pool, q: str = "", limit: int = 2000) -> list[dict[str, Any]]:
     """Conditions (EFO/MONDO/... terms) by number of signatures."""
-    return rows(await pool.fetch(f"""
+    return rows(await _fetch(pool, f"""
         select cn.ontology_id, cn.name,
                count(distinct ec.study_id) filter (where ec.study_id = {SANDBOX}) as n_sandbox_studies,
                count(s.bsdb_id) filter (where ec.study_id = {SANDBOX}) as n_sandbox_signatures,
@@ -309,7 +329,7 @@ async def get_condition(pool: asyncpg.Pool, ontology_id: str, taxa_limit: int = 
                         min_signatures: int = 2, order: str = "consistency") -> dict[str, Any] | None:
     """A condition: its studies, body sites, and the taxa reported in its signatures, with how
     consistently each goes up or down (sign test). Counts are of directly linked taxa, not roll-ups."""
-    async with pool.acquire() as c:
+    async with snapshot(pool) as c:
         cond = await c.fetchrow("select ontology_id, name from bsdb.condition where ontology_id = $1", ontology_id)
         if cond is None:
             return None
@@ -386,7 +406,7 @@ async def search(pool: asyncpg.Pool, q: str, per_kind: int = 5, kind: str | None
     lq = q.lower()
     is_id = bool(re.fullmatch(r"[0-9]+|[a-z]+[:_][0-9]+|10\..+", lq))
     # two indexed branches: exact identifiers (DOIs also by prefix), and free text (substring or trigram)
-    rs = await pool.fetch(f"""
+    rs = await _fetch(pool, f"""
         with hits as (
             select d.*, 0 as tier from bsdb.search_doc d
             where d.ids @> array[$1] or ($1 like '10.%' and d.kind = 'study' and exists (

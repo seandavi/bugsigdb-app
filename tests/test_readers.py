@@ -2,9 +2,12 @@
 
 import asyncio
 import copy
+import itertools
 import os
 import re
+from collections import Counter
 
+import asyncpg
 import httpx
 import pytest
 from test_curation import (  # noqa: F401 (connect, db and pool are fixtures)
@@ -15,6 +18,7 @@ from test_curation import (  # noqa: F401 (connect, db and pool are fixtures)
     approved,
     blocked,
     connect,
+    database_url,
     db,
     load,
     pool,
@@ -23,14 +27,23 @@ from test_curation import (  # noqa: F401 (connect, db and pool are fixtures)
 
 from bugsigdb_app import app as app_module
 from bugsigdb_app import curation
-from bugsigdb_app.export import export_rows, to_csv
-from bugsigdb_app.load import read_csv, rebuild, store_source
+from bugsigdb_app.load import LOCK, read_csv, rebuild, store_source
 from bugsigdb_app.records import HEADER, to_rows
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
 
 PAGES = ["/", "/studies", "/conditions", "/condition/EFO:1", "/taxon/216851", "/search?q=paper&kind=study",
          "/search?q=b", "/study/100", "/study/100/experiment/1", "/study/100/experiment/1/signature/1"]
+
+EXPORT = "/export/full_dump.csv"
+# answers that take several statements, and those that take one but read several tables
+SEVERAL = ["/", "/api/taxa/216851", "/api/studies/100", "/api/studies/100/experiments/1", "/api/conditions/EFO:1",
+           "/api/studies/100/experiments/1/signatures/1", EXPORT]
+LISTS = ["/api/search?q=paper", "/api/taxa?q=faecali", "/api/studies", "/api/conditions"]
+
+# what BugSigDB has once it overtakes the correction that `publish` makes
+OVERTAKING = [upstream(study_id, Title="Theirs", Group_0_name="Others", Condition="Colitis",
+                       Abundance_in_Group_1="decreased") for study_id in ("100", "101")]
 
 
 @pytest.fixture
@@ -216,16 +229,104 @@ async def test_export_with_studies_published(db, client):  # noqa: F811
         "bsdb:200/1/1"]
 
 
-async def test_race_export_during_a_refresh(connect, pool):  # noqa: F811
-    """A refresh makes the source tables anew: an export that started first on an old snapshot would be empty."""
-    refresh = await connect()
+async def answer(client, path: str) -> str:
+    r = await client.get(path)
+    assert r.status_code == 200, path
+    return r.text.split("\n", 1)[1] if path == EXPORT else r.text  # the export's first line has the time
+
+
+@pytest.mark.parametrize("path", SEVERAL)
+async def test_race_a_page_reads_one_snapshot(connect, client, monkeypatch, path):  # noqa: F811
+    """BugSigDB overtakes a study corrected here between two reads of one page."""
+    db, refresh = await connect(), await connect()  # noqa: F811
+    await publish(db)
+    before, fetch, loading = await answer(client, path), asyncpg.Connection.fetch, None
+
+    async def fetch_after_a_refresh(self, *args, **kwargs):
+        nonlocal loading
+        if loading is None and self is not refresh:
+            loading = asyncio.create_task(load(refresh, *OVERTAKING))
+            await asyncio.wait([loading], timeout=0.5)
+        return await fetch(self, *args, **kwargs)
+
+    monkeypatch.setattr(asyncpg.Connection, "fetch", fetch_after_a_refresh)
+    during = await answer(client, path)
+    await loading
+    assert during == before != await answer(client, path)
+
+
+@pytest.mark.parametrize("path", [*SEVERAL, *LISTS])
+async def test_race_a_reader_waiting_for_a_swap_holds_no_other_table(connect, client, path):  # noqa: F811
+    """If it did, the swap could wait for that one while it waits for the swap: a deadlock."""
+    swap = await connect()
+    tables = [r[0] for r in await swap.fetch("select tablename from pg_tables where schemaname = 'bsdb'")]
+    async with swap.transaction():
+        await swap.execute("lock table bsdb.study in access exclusive mode")  # as the first step of SWAP does
+        reading = asyncio.create_task(client.get(path))
+        assert await blocked(reading)
+        for table in tables:
+            await swap.execute(f"lock table bsdb.{table} in access exclusive mode nowait")
+    assert (await reading).status_code == 200
+
+
+async def test_race_readers_wait_for_the_swap_of_a_refresh_only(connect, client):  # noqa: F811
+    db, refresh = await connect(), await connect()  # noqa: F811
+    await publish(db)
+    before = {path: await answer(client, path) for path in [*SEVERAL, *LISTS]}
     tx = refresh.transaction()
     await tx.start()
-    await store_source(refresh, [upstream("101")], TRAITS)
-    export = asyncio.create_task(export_rows(pool))
-    assert await blocked(export)
+    await store_source(refresh, OVERTAKING, TRAITS)
+    async with asyncio.timeout(10):
+        assert {path: await answer(client, path) for path in before} == before
     await rebuild(refresh)
+    reading = [asyncio.create_task(answer(client, path)) for path in before]
+    assert all([await blocked(r) for r in reading])
     await tx.commit()
-    sandbox, rows = await export
-    assert (sandbox, rows) == ([], [upstream("101")])
-    assert read_csv("".join(to_csv("x", rows))) == rows
+    after = dict(zip(before, await asyncio.gather(*reading), strict=True))
+    assert after == {path: await answer(client, path) for path in before}
+    assert all(after[path] != before[path] for path in before)
+
+
+async def test_race_many_readers_during_many_rebuilds(connect, client):  # noqa: F811
+    """No error, so no deadlock, and every answer is wholly from one state or the other."""
+    db, refresh, reviewer = await connect(), await connect(), await connect()  # noqa: F811
+    await publish(db)
+    # 100 stays corrected in both, but its taxon is in one more signature
+    states = [[upstream("100"), upstream("101")], [upstream("100"), OVERTAKING[1], upstream("102")]]
+    right = {path: set() for path in [*SEVERAL, *LISTS]}
+    for state in states:
+        await load(db, *state)
+        for path, answers in right.items():
+            answers.add(await answer(client, path))
+    assert all(len(answers) == 2 for answers in right.values())
+    done, answered = asyncio.Event(), Counter()
+
+    async def read(paths: list[str]) -> None:
+        for path in itertools.cycle(paths):
+            assert await answer(client, path) in right[path], path
+            answered[path] += 1
+            if done.is_set():
+                return
+
+    async def write() -> None:
+        try:
+            for i in range(6):
+                await asyncio.gather(load(refresh, *states[i % 2]), rebuild(reviewer))  # an approval is a rebuild
+        finally:
+            done.set()
+
+    paths = list(right)
+    await asyncio.gather(write(), *(read(paths[i:] + paths[:i]) for i in range(len(paths))))
+    assert sum(answered.values()) > 100
+
+
+async def test_race_the_vocabulary_load_takes_turns_with_rebuilds(db, monkeypatch):  # noqa: F811
+    vocab_load = pytest.importorskip("bugsigdb_app.vocab_load")
+
+    async def usage(conn):
+        raise InterruptedError("free" if await db.fetchval(LOCK.replace("pg_adv", "pg_try_adv")) else "taken")
+
+    monkeypatch.setenv("DATABASE_URL", database_url())
+    monkeypatch.setattr(vocab_load, "usage", usage)
+    with pytest.raises(InterruptedError, match="taken"):
+        await vocab_load.main()

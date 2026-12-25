@@ -112,7 +112,8 @@ create table trait (like bsdb.source_trait);
 # The exports as fetched. `rebuild` moves these tables along unchanged, so it never needs to fetch.
 SOURCE_SCHEMA = """
 create schema if not exists bsdb;
-drop table if exists bsdb.source_row, bsdb.source_study, bsdb.source_trait;
+alter schema bsdb rename to retired;  -- locks no table: until SWAP drops it, readers go on with what is in there
+create schema bsdb;
 create table bsdb.source_row (  -- the public dump, one row per BSDB ID
     ord integer primary key,  -- place in the dump: ties between rows are settled by order
     bsdb_id text not null unique,
@@ -204,11 +205,17 @@ create index on search_doc using gin (lower(text) public.gin_trgm_ops);
 create index on search_doc using gin (ids);
 """
 
+# The first statement is the gate: `queries.snapshot` locks the same table before it reads anything, so no reader is
+# halfway when the tables go. Nothing in a rebuild may take a lock that readers wait for before this.
 SWAP = """
+do $$ declare site regclass := coalesce(to_regclass('retired.study'), to_regclass('bsdb.study')); begin
+    if site is not null then execute format('lock table %s in access exclusive mode', site); end if;
+end $$;
 alter table bsdb.source_row set schema staging;
 alter table bsdb.source_study set schema staging;
 alter table bsdb.source_trait set schema staging;
 drop schema bsdb cascade;
+drop schema if exists retired cascade;
 alter schema staging rename to bsdb;
 set local search_path to default;
 """
@@ -373,7 +380,8 @@ async def fetch(client: httpx.AsyncClient, url: str) -> str:
 
 
 async def store_source(conn: asyncpg.Connection, rows: list[dict[str, str]], traits: list[tuple]) -> None:
-    """Replace the stored exports. Call in one transaction with `rebuild`, so bad exports change nothing."""
+    """Replace the stored exports. Call in one transaction with `rebuild`, so bad exports change nothing: until then
+    `bsdb` has nothing else in it."""
     await conn.execute(LOCK)
     await conn.execute(SOURCE_SCHEMA)
     await conn.copy_records_to_table("source_row", schema_name="bsdb", records=[
