@@ -10,10 +10,10 @@
 </details>
 {% endmacro %}
 
-{% macro row(s, k, r) %}
+{% macro row(s, k, r, first=False) %}
 {% set name = 's' ~ s.n ~ '.t' %}
 {% if r.candidates is defined %}
-<li class="choice{{ ' open' if not r.tax_id }}">
+<li class="choice{{ ' open' if not r.tax_id }}"{% if first %} id="s{{ s.n }}-open"{% endif %}>
   <fieldset><legend>{% if r.tax_id %}“{{ r.written }}” is the name of more than one taxon. Is this the right one?{% elif r.candidates %}“{{ r.written }}”: which taxon is it?{% else %}“{{ r.written or 'a taxon without a name' }}” is not in NCBI’s taxonomy.{% endif %}</legend>
     {% for c in r.candidates %}
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'used ' ~ c.n_used ~ ' times in BugSigDB' if c.n_used else 'not in BugSigDB yet' }}</small></label>
@@ -44,11 +44,11 @@
   <div class="field taxa" id="{{ p }}-taxa"{% if focus == p ~ '-taxa' %} tabindex="-1" data-focus{% endif %}>
     <p class="label">Taxa <span data-count></span></p>
     {% if list %}
-    <p class="tally{{ ' open' if open }}">{% if open %}<b>{{ open }} of {{ list|length }} still need{{ 's' if open == 1 }} your choice.</b> The rest are matched.{% else %}All {{ list|length }} are matched to NCBI’s taxonomy.{% endif %} Untick one to take it out.</p>
+    <p class="tally{{ ' open' if open }}">{% if open %}<b>{{ open }} of {{ list|length }} still need{{ 's' if open == 1 }} your choice.</b> <a href="#{{ p }}-open">Go to the first</a>. The rest are matched.{% else %}All {{ list|length }} are matched to NCBI’s taxonomy.{% endif %} Untick one to take it out.</p>
     {% endif %}
     {{ findings(found.get(path ~ 'taxa')) }}
     <div data-picker="{{ p }}.t" data-kind="taxon" class="picker">
-      <ul class="picked taxa-list">{% for r in list %}{{ row(s, loop.index, r) }}{% endfor %}</ul>
+      <ul class="picked taxa-list">{% set undecided = list|selectattr('candidates', 'defined')|rejectattr('tax_id')|list %}{% for r in list %}{{ row(s, loop.index, r, undecided and r is sameas undecided[0]) }}{% endfor %}</ul>
       <label for="{{ p }}-paste">Paste a list, one name per line</label>
       <p class="help" id="{{ p }}-paste-help">Copy the names from the paper’s table. Old names, NCBI IDs and names like g__Bacteroides work too.</p>
       <textarea id="{{ p }}-paste" name="{{ p }}.paste" rows="3" spellcheck="false" autocapitalize="none" aria-describedby="{{ p }}-paste-help"></textarea>
@@ -69,7 +69,7 @@
   {{ enter_saves() }}
   <input type="hidden" name="version" value="{{ version }}">
   <div class="wrap page">
-    <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Your studies</a></li><li><a href="{{ back }}">{{ (study.record.fields.title or study.study_id)|striptags|truncate(50) }}</a></li><li aria-current="page">{{ 'New experiment' if n == 'new' else 'Experiment ' ~ n }}</li></ol></nav>
+    <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Curate</a></li><li><a href="{{ back }}">{{ (study.record.fields.title or study.study_id)|striptags|truncate(50) }}</a></li><li aria-current="page">{{ 'New experiment' if n == 'new' else 'Experiment ' ~ n }}</li></ol></nav>
     <h1 class="page-title">{{ 'New experiment' if n == 'new' else 'Experiment ' ~ n }}</h1>
     <p class="hint">An experiment is one comparison between two groups. If the paper makes several comparisons, add one experiment for each.</p>
     {{ refused(refusal, since|default(none), lineage) }}

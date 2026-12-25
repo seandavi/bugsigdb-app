@@ -25,7 +25,7 @@
     {% if editable %}<p class="actions"><a class="btn" href="{{ here }}/experiment/{{ e.n }}">Edit experiment {{ e.n }}</a> <a class="btn" href="{{ here }}/experiment/new?copy_of={{ e.n }}">Copy to a new experiment</a></p>{% endif %}
     {% for s in e.signatures %}{{ signature(e, s, lineage) }}{% endfor %}
     {{ factlist(e, where + groups[4:] + facts) }}
-    {% for f in own|sort(attribute='level') %}<p class="finding {{ f.level }}"><b>{{ 'Fix' if f.level == 'error' else 'Check' }}:</b> {{ f.message }}</p>{% endfor %}
+    {% if record.experiments|length > 3 %}{% for f in own|sort(attribute='level') %}<p class="finding {{ f.level }}"><b>{{ 'Fix' if f.level == 'error' else 'Check' }}:</b> {{ f.message }}</p>{% endfor %}{% endif %}
   </div>
 </details>
 {% endfor %}
@@ -34,7 +34,7 @@
 {% block content %}
 <header class="taxon-head">
   <div class="wrap">
-    <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Your studies</a></li><li aria-current="page">{{ study.study_id }}</li></ol></nav>
+    <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Curate</a></li><li aria-current="page">{{ study.study_id }}</li></ol></nav>
     <p class="kicker"><span class="state {{ study.state }}">{{ STATES[study.state] }}</span> {{ study.curator }} · version {{ study.latest_version }}</p>
     <h1 class="doc-title">{{ (record.fields.title or 'Untitled paper')|rich }}</h1>
     <p class="byline">{{ record.fields.authors|authors_short(6) }}</p>
@@ -46,7 +46,7 @@
 </header>
 <div class="wrap card-body curate">
   {% call refused(refusal) %}{% if errors %}<p>They are listed below.</p>{% else %}<p>Look at the study as it is now, then decide again. What you wrote is still in the box.</p>{% endif %}{% endcall %}
-  {% if saved is not none and not refusal %}<div class="notice good" role="status" tabindex="-1" data-focus><p><b>Saved{% if saved %} experiment {{ saved }}{% endif %}.</b> You can leave now and finish later: it is under “Your studies”.</p></div>{% endif %}
+  {% if saved is not none and not refusal %}<div class="notice good" role="status" tabindex="-1" data-focus><p><b>Saved{% if saved %} experiment {{ saved }}{% endif %}.</b> You can leave now and finish later: it is on the <a href="/curate">curation home page</a>.</p></div>{% endif %}
 
   {% if study.overtaken %}
   <div class="notice warn"><p><b>BugSigDB has this study now, or changed it, after this work started.</b>
@@ -78,7 +78,9 @@
     <h2>{{ errors|length }} to fix before review</h2>
     <ul class="problems">{% for f in errors %}{{ problem(f) }}{% endfor %}</ul>
     {% elif record.experiments %}
-    <h2>Ready to send to review</h2>
+    {% if study.state == 'returned' and not changed %}<h2>Nothing has changed yet</h2>
+    <p>Fix what the reviewer wrote, or explain below why it is right as it is. Then send it again.</p>
+    {% else %}<h2>Ready to send to review</h2>{% endif %}
     <form method="post" action="{{ here }}" data-keep="text">
       <input type="hidden" name="last_event" value="{{ study.last_event or '' }}"><input type="hidden" name="version" value="{{ study.latest_version }}">
       <div class="field"><label for="comment">Note to the reviewer <small>optional</small></label><textarea id="comment" name="comment" rows="2">{{ '\n' }}{{ comment }}</textarea></div>
@@ -97,7 +99,7 @@
   <section class="panel next"><h2>{{ study.curator }} is working on this</h2><p>Only {{ study.curator }} can change it. You can read it and comment.</p></section>
   {% endif %}
 
-  {% if changed is not none %}
+  {% if changed or changed is not none and study.state == 'submitted' %}
   <section class="panel changes" id="changes">
     <h2>What changed {% if base_event %}since {{ base_event.actor }} {{ 'sent it back' if base_event.to_state == 'returned' else 'approved it' }}{% else %}from BugSigDB’s version{% endif %}</h2>
     <p class="hint">Version {{ base.n }} compared with version {{ study.latest_version }}.{% if base_event and base_event.comment %} {{ base_event.actor }} wrote: “{{ base_event.comment }}”{% endif %}</p>

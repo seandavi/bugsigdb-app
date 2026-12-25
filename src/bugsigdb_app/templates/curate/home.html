@@ -6,7 +6,7 @@
 <ul class="results">
   {% for s in rows %}
   <li><a class="result" href="{{ curate_url(s.study_id) }}">
-    <span><span class="result-name">{{ (s.title or 'Untitled paper')|rich }}</span><br>
+    <span><span class="result-name">{{ (s.title or 'Untitled paper')|rich }}</span>
       <span class="result-meta">{{ s.study_id }} · {{ s.curator }} · {{ s.updated_at|when }}</span></span>
     <span><span class="state {{ s.state }}">{{ STATES[s.state] }}</span>{% if s.overtaken %} <span class="state overtaken">Newer in BugSigDB</span>{% endif %}</span>
   </a></li>

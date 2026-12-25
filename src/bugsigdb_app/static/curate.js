@@ -116,7 +116,7 @@ const store = {
 
 function keep(form) {
   const key = backupKey(form), old = store.get(key);
-  const save = () => store.set(key, { at: Date.now(), version: form.elements.version?.value, content: content(form) });
+  const save = () => form.isConnected && store.set(key, { at: Date.now(), version: form.elements.version?.value, content: content(form) });
   if (dirty) save();  // the same form again, not saved: the answer to a question, or a refusal
   else if (old && old.content !== content(form)) {
     const bar = el("div", "notice warn"), yes = el("button", "btn", "Bring it back"), no = el("button", "btn", "Throw it away");

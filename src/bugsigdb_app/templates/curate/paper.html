@@ -8,7 +8,7 @@
   {{ enter_saves() }}
   {% if study %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
   <div class="wrap page">
-    {% if study %}<nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Your studies</a></li><li><a href="{{ back }}">{{ study.study_id }}</a></li><li aria-current="page">The paper</li></ol></nav>{% endif %}
+    {% if study %}<nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Curate</a></li><li><a href="{{ back }}">{{ study.study_id }}</a></li><li aria-current="page">The paper</li></ol></nav>{% endif %}
     <h1 class="page-title">{{ 'The paper' if study else ('Describe the paper' if problem else 'Is this the paper?') }}</h1>
     {{ refused(refusal, since|default(none), study.lineage if study else {}) }}
     {% if problem %}<div class="notice warn" role="alert"><p>{{ problem }}</p></div>{% endif %}
