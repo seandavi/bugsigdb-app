@@ -22,7 +22,7 @@
     <span class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</span>
     {{ rank(t.rank) }}
   </div>
-  <div class="tcard-meta">{{ t.n_signatures|num }} signatures · {{ t.n_studies|num }} studies{{ sandbox_count(t.n_sandbox_signatures, 'signature') }}</div>
+  <div class="tcard-meta">{{ t.n_signatures|num }} signature{{ '' if t.n_signatures == 1 else 's' }} · {{ t.n_studies|num }} stud{{ 'y' if t.n_studies == 1 else 'ies' }}{{ sandbox_count(t.n_sandbox_signatures, 'signature') }}</div>
   {{ split(t.n_increased, t.n_decreased, label=false) }}
 </a>
 {%- endmacro %}

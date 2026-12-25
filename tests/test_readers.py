@@ -162,6 +162,26 @@ async def test_a_taxon_listed_twice_says_so_and_counts_once(db, client):  # noqa
     assert "listed" not in await page(client, "/study/101/experiment/1")
 
 
+async def test_pages_show_words_not_codes(db, client):  # noqa: F811
+    await load(db, upstream("100", MHT_correction="FALSE", Study_design="case-control,prospective cohort",
+                            Body_site="Feces,Saliva", UBERON_ID="UBERON:1,UBERON:2", Statistical_test="LEfSe,T-Test")
+               | {"16S variable region": "34"})
+    study = await page(client, "/study/100")
+    assert "case-control, prospective cohort" in study and "Feces, Saliva" in study and "1 · 1 signature Each" in study
+    experiment = await page(client, "/study/100/experiment/1")
+    assert "16S region V3-V4" in experiment and "Corrected for multiple testing No" in experiment
+    assert "Feces, Saliva · LEfSe, T-Test" in await page(client, "/study/100/experiment/1/signature/1")
+    assert "1 signature · 1 study" in await page(client, "/")
+
+
+async def test_the_export_is_linked_and_says_what_is_in_it(db, client):  # noqa: F811
+    await load(db, upstream("100"))
+    link = f'<a href="{EXPORT}" rel="nofollow">Download all signatures as CSV</a>'
+    assert (await client.get("/studies")).text.count(link) == 2 and link in (await client.get("/")).text  # and the footer
+    await publish(db)
+    assert "full export, and those of the sandbox studies, which the first line of the file names" in await page(client, "/studies")
+
+
 async def test_taxon_and_condition_pages_say_how_many(db, client):  # noqa: F811
     await publish(db)
     taxon = await page(client, "/taxon/216851")

@@ -9,6 +9,7 @@
       <div class="filters">{{ filterbox("Filter by title, author, journal, PMID…") }}</div>
     </div>
     <p class="hint" data-count>Published studies curated in BugSigDB, newest first.{% set n = studies|selectattr('origin', 'equalto', 'sandbox')|list|length %}{% if n %} Also listed, and labeled: {{ n|num }} sandbox stud{{ 'y' if n == 1 else 'ies' }} curated on this site, not part of BugSigDB.{% endif %}</p>
+    <p class="hint"><a href="/export/full_dump.csv" rel="nofollow">Download all signatures as CSV</a>: BugSigDB’s, in the format of its own full export{% if n %}, and those of the sandbox studies, which the first line of the file names{% endif %}.</p>
     <div class="table-wrap">
       <table class="sigs">
         <thead><tr><th scope="col">Study</th><th scope="col" class="num">Year</th><th scope="col" class="num">Experiments</th><th scope="col" class="num">Signatures</th></tr></thead>

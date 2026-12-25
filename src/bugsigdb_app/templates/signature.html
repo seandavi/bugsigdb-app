@@ -19,7 +19,7 @@
         {{ n_taxa(g) }} {{ dirbadge(g.direction, long=true) }}
         <span class="in">in {{ e.group1 or 'group 1' }}</span>
       </h1>
-      <p class="byline">vs {{ e.group0 or 'group 0' }}{% if e.body_site %} · {{ e.body_site }}{% endif %}{% if e.sequencing_type %} · {{ e.sequencing_type }}{% endif %}{% if e.test %} · {{ e.test }}{% endif %}</p>
+      <p class="byline">vs {{ e.group0 or 'group 0' }}{% if e.body_site %} · {{ e.body_site|commas }}{% endif %}{% if e.sequencing_type %} · {{ e.sequencing_type }}{% endif %}{% if e.test %} · {{ e.test|commas }}{% endif %}</p>
       <p class="taxon-ids">
         {{ condition_chips(g.conditions) }}
         {% if g.origin != 'sandbox' %}<a href="{{ wiki(st.name, e.name, g.name) }}">BugSigDB ↗</a>{% endif %}

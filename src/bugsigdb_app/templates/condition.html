@@ -37,7 +37,7 @@
         <span>Body sites (experiments)</span>
         <ul class="hbars">
           {% for b in c.body_sites[:5] %}
-          <li><span class="hbar-label">{{ b.body_site }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_experiments %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_experiments) }}</span>{% endif %}</li>
+          <li><span class="hbar-label">{{ b.body_site|commas }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_experiments %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_experiments) }}</span>{% endif %}</li>
           {% endfor %}
         </ul>
       </div>

@@ -58,7 +58,7 @@
         <span>Body sites</span>
         <ul class="hbars">
           {% for b in t.body_sites[:5] %}
-          <li><span class="hbar-label">{{ b.body_site }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_signatures) }}</span>{% endif %}</li>
+          <li><span class="hbar-label">{{ b.body_site|commas }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_signatures) }}</span>{% endif %}</li>
           {% endfor %}
         </ul>
       </div>
@@ -150,7 +150,7 @@
               <td>{% if s.direction == 'increased' %}<span class="dir up" title="increased">▲</span>{% elif s.direction == 'decreased' %}<span class="dir down" title="decreased">▼</span>{% endif %}</td>
               <td>{{ (s.condition or '—')|commas }}</td>
               <td class="cmp"><span>{{ s.group1 or '?' }}</span> <small>vs</small> <span>{{ s.group0 or '?' }}</span></td>
-              <td>{{ s.body_site or '' }}</td>
+              <td>{{ (s.body_site or '')|commas }}</td>
               <td class="study">
                 <a href="{{ sig_url(s.study_id, s.experiment_id, s.signature_id) }}" title="{{ (s.title or '')|striptags }}">{{ (s.title or s.study_id)|truncate(70)|rich }}</a>{% if s.origin == 'sandbox' %}{{ sandbox_badge(s.origin) }}{% endif %}
                 <small>{{ s.year or '' }}{% if s.pmid %} · <a href="https://pubmed.ncbi.nlm.nih.gov/{{ s.pmid }}/">PubMed</a>{% endif %}</small>
