@@ -24,6 +24,7 @@ Data fixed upstream shows up here after the next load.
    ```sh
    just up      # Postgres + app in Docker; app on http://127.0.0.1:8042
    just load    # fetch the public exports into Postgres (~5 s)
+   just vocab   # optional: terms and taxa for curation forms (~4 GB cache in ~/.cache/bugsigdb)
    just dev     # optional: app with auto-reload on http://127.0.0.1:8043
    just test
    ```

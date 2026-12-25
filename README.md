@@ -93,6 +93,7 @@ Needs Docker, [uv](https://docs.astral.sh/uv/) and [just](https://just.systems).
 git clone https://github.com/seandavi/bugsigdb-app && cd bugsigdb-app
 just up      # Postgres + app in Docker; app on http://127.0.0.1:8042
 just load    # fetch the public exports and load them (~5 s)
+just vocab   # terms and taxa for curation forms (first run downloads ~0.8 GB, keeps ~4 GB in ~/.cache)
 just test
 ```
 

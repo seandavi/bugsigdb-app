@@ -21,9 +21,13 @@ load:
 reset:
     set -a && . ./snapshot.env && uv run python -m bugsigdb_app.load
 
+# Ontology terms, NCBI taxa and allowed values for the forms; run after `load` (~4 GB cache on first run)
+vocab:
+    uv run --group vocab python -m bugsigdb_app.vocab_load
+
 dev:
     uv run uvicorn bugsigdb_app.app:app --reload --port ${DEV_PORT:-8043}
 
 test:
     uv run ruff check
-    uv run pytest -q
+    uv run --group vocab pytest -q
