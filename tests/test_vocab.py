@@ -37,7 +37,8 @@ TAXA = [
     (853, 216851, "species", "Faecalibacterium prausnitzii"),
     (2759, 131567, "domain", "Eukaryota"),
     (33208, 2759, "kingdom", "Metazoa"),
-    (55087, 33208, "genus", "Bacillus"),
+    (6656, 33208, "phylum", "Arthropoda"),
+    (55087, 6656, "genus", "Bacillus"),
     (629395, 33208, "genus", "Bacteria <walking sticks>", ("synonym", "Bacteria")),
     (203693, 2, "class", "Nitrospiria", ("synonym", "Nitrospira")),
     (1234, 203693, "genus", "Nitrospira"),
@@ -227,8 +228,10 @@ async def test_search_host_species(db):
 
 async def test_search_taxa(db):
     assert await vocab.search_taxa(db, "Firmicutes") == [
-        {"tax_id": 1239, "name": "Bacillota", "rank": "phylum", "matched": "Firmicutes", "n_used": 0}]
-    assert [t["tax_id"] for t in await vocab.search_taxa(db, "bacillus")] == [1386, 55087]  # used first
+        {"tax_id": 1239, "name": "Bacillota", "rank": "phylum", "matched": "Firmicutes", "n_used": 0,
+         "group": "Bacillota, bacteria"}]
+    assert [(t["tax_id"], t["group"]) for t in await vocab.search_taxa(db, "bacillus")] == [  # used first
+        (1386, "Bacillota, bacteria"), (55087, "Arthropoda, animals")]
     assert (await vocab.search_taxa(db, "Faecalibacterum"))[0]["tax_id"] == 216851
     assert [(t["tax_id"], t["matched"], t["n_used"]) for t in await vocab.search_taxa(db, "999")] == [(853, "999", 2)]
     assert [t["tax_id"] for t in await vocab.search_taxa(db, "853")] == [853]
@@ -253,6 +256,13 @@ async def test_match_taxa(db):
 async def test_a_misspelled_name_suggests_the_closest_one_first(db):
     (status, found), = await matches(db, "Bacilus")
     assert (status, found[0]) == ("none", 1386)
+
+
+async def test_candidates_of_one_name_differ_by_group(db):
+    (r,) = await vocab.match_taxa(db, ["Bacillus"])
+    assert [(c["name"], c["rank"], c["group"]) for c in r["candidates"]] == [
+        ("Bacillus", "genus", "Bacillota, bacteria"), ("Bacillus", "genus", "Arthropoda, animals")]
+    assert [c["group"] for c in (await vocab.match_taxa(db, ["Homo sapiens", "Whyphyvirus"]))[0]["candidates"]] == [None]
 
 
 async def test_a_match_must_agree_with_the_pasted_lineage(db):
