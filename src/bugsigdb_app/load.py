@@ -20,11 +20,14 @@ from collections import Counter, defaultdict
 import asyncpg
 import httpx
 
-BSDB_DUMP = "https://raw.githubusercontent.com/waldronlab/BugSigDBExports/devel/full_dump.csv"
-BUGPHYZZ = "https://media.githubusercontent.com/media/waldronlab/bugphyzzExports/devel/bugphyzz_{}.csv"
+# Branch, tag or commit of each exports repo; set to a commit for reproducible data (see snapshot.env)
+BSDB_REF = os.environ.get("BSDB_REF", "devel")
+BUGPHYZZ_REF = os.environ.get("BUGPHYZZ_REF", "devel")
+BSDB_DUMP = f"https://raw.githubusercontent.com/waldronlab/BugSigDBExports/{BSDB_REF}/full_dump.csv"
+BUGPHYZZ = "https://media.githubusercontent.com/media/waldronlab/bugphyzzExports/" + BUGPHYZZ_REF + "/bugphyzz_{}.csv"
 BUGPHYZZ_KINDS = ("binary", "multistate", "numeric")
 
-RANKS = {"k": "kingdom", "p": "phylum", "c": "class", "o": "order",
+RANKS = {"d": "domain", "k": "kingdom", "p": "phylum", "c": "class", "o": "order",
          "f": "family", "g": "genus", "s": "species", "t": "strain"}
 
 # table column -> full_dump header. Order here is column order in the table.
@@ -213,6 +216,17 @@ def parse_taxa(ids: str, names: str) -> list[list[tuple[int, str, str | None]]]:
     return paths
 
 
+def drop_duplicate_ids(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """One row per BSDB ID. The dump sometimes repeats an ID, once with its data and once nearly blank
+    (bsdb:41645116/16/2 on 2026-12-24): keep the row with the most filled-in fields."""
+    best: dict[str, dict[str, str]] = {}
+    for r in rows:
+        old = best.get(r["BSDB ID"])
+        if old is None or sum(na(v) is not None for v in r.values()) > sum(na(v) is not None for v in old.values()):
+            best[r["BSDB ID"]] = r
+    return list(best.values())
+
+
 def build_bsdb(rows: list[dict[str, str]]) -> dict[str, list[tuple]]:
     """Split full_dump rows into one record list per table."""
     taxa: dict[int, tuple] = {}
@@ -293,7 +307,11 @@ async def main() -> None:
     async with httpx.AsyncClient(follow_redirects=True, timeout=120) as client:
         texts = await asyncio.gather(fetch(client, BSDB_DUMP),
                                      *(fetch(client, BUGPHYZZ.format(k)) for k in BUGPHYZZ_KINDS))
-    tables = build_bsdb(read_csv(texts[0]))
+    dump = read_csv(texts[0])
+    rows = drop_duplicate_ids(dump)
+    if len(rows) < len(dump):
+        print(f"dropped {len(dump) - len(rows)} rows that repeat a BSDB ID")
+    tables = build_bsdb(rows)
     tables["taxon_ancestor"] = closure(tables["taxon"])
     keep = {t[0] for t in tables["taxon"]}
     tables["trait"] = [t for text in texts[1:] for t in build_traits(read_csv(text), keep)]

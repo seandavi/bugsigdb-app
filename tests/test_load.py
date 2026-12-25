@@ -1,4 +1,4 @@
-from bugsigdb_app.load import build_bsdb, closure, parse_bsdb_id, parse_conditions, parse_taxa
+from bugsigdb_app.load import build_bsdb, closure, drop_duplicate_ids, parse_bsdb_id, parse_conditions, parse_taxa
 
 IDS = "1783272|201174|1760;1783272|201174|1761"
 NAMES = "k__Bacillati|p__Actinomycetota|c__Actinomycetes,k__Bacillati|p__Actinomycetota|c__Other"
@@ -64,3 +64,9 @@ def test_build_bsdb_normalizes_rows():
 def test_closure_includes_self_and_all_ancestors():
     taxa = [(1, "a", "kingdom", None), (2, "b", "phylum", 1), (3, "c", "class", 2)]
     assert sorted(closure(taxa)) == [(1, 1, 0), (2, 1, 1), (2, 2, 0), (3, 1, 2), (3, 2, 1), (3, 3, 0)]
+
+
+def test_drop_duplicate_ids_keeps_the_fuller_row():
+    blank, full, other = row("bsdb:1/1/1", ids="NA", names="NA"), row("bsdb:1/1/1"), row("bsdb:1/1/2")
+    assert drop_duplicate_ids([blank, other, full]) == [full, other]
+    assert drop_duplicate_ids([full, blank]) == [full]
