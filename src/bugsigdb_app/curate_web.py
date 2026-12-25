@@ -552,7 +552,11 @@ async def save_experiment(request: Request, study_id: str, n: str, who: Who, for
             done = e | {"signatures": [
                 s for s in e["signatures"] if s["n"] not in typed.removed and
                 (s["n"] in old_ones or s["taxa"] or s["fields"].get("source") or s["fields"].get("description"))]}
-            if n == "new":  # sent again because the first answer got lost
+            if n == "new":
+                # The form starts with a block for each direction, and the paper may have only one of them. From here on
+                # the numbers are part of the signatures' IDs: they never change again.
+                done["signatures"] = [s | {"n": i} for i, s in enumerate(done["signatures"], 1)]
+                # sent again because the first answer got lost
                 for x in study["record"]["experiments"]:
                     if str(x["n"]) not in old and forms.same(x, done):
                         return RedirectResponse(url(study_id) + f"?saved={x['n']}", 303)

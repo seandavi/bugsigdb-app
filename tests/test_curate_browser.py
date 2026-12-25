@@ -553,6 +553,30 @@ def test_saving_again_when_the_answer_got_lost_adds_nothing_twice(site, browser)
     expect(page.locator(".exp")).to_have_count(1)
 
 
+def test_signatures_are_numbered_from_1_when_first_saved(site, browser):
+    page = as_person(browser, site, "Ana")
+    start(page, "90000023")
+    add_experiment(page, higher="", lower="853")
+    signature(page, 1).get_by_label("Where in the paper").fill("")
+    save(page)
+    shown = page.locator("#experiment-1 .sigblock")
+    expect(shown).to_have_count(1)
+    expect(shown).to_contain_text("Signature 1 ▼ Lower in Cases than in Controls")
+    # later, a removed one leaves a gap: the others may have been reviewed under their numbers
+    page.get_by_role("link", name="Edit experiment 1").click()
+    page.get_by_role("button", name="Add another signature").click()
+    signature(page, 2).get_by_label("Higher in Cases than in Controls").check()
+    signature(page, 2).get_by_label("Where in the paper").fill("Table 2")
+    signature(page, 2).get_by_label("Paste a list").fill("1386")
+    save(page)
+    expect(shown).to_have_count(2)
+    page.get_by_role("link", name="Edit experiment 1").click()
+    signature(page, 1).get_by_label("Remove this signature when I save").check()
+    save(page)
+    expect(shown).to_have_count(1)
+    expect(shown).to_contain_text("Signature 2")
+
+
 def test_lost_typing_comes_back_on_its_own_paper(site, browser):
     page = as_person(browser, site, "Ana")
     title = page.get_by_label("Title")
