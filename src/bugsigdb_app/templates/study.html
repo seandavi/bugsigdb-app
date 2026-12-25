@@ -28,7 +28,7 @@
         <h2>Experiments <small>{{ s.experiments|length }} · {{ s.n_signatures }} signatures</small></h2>
         {% if s.experiments|length > 8 %}<div class="filters">{{ filterbox("Filter experiments…") }}</div>{% endif %}
       </div>
-      <p class="hint">Each experiment compares two groups; each signature lists the taxa reported increased or decreased in the second group.</p>
+      {% set first = s.experiments[0] %}<p class="hint">Each experiment compares two groups; each signature lists the taxa reported higher or lower in the group named first. In experiment {{ first.experiment_id }}, ▲ means higher in {{ first.group1 or 'group 1' }} than in {{ first.group0 or 'group 0' }}, and ▼ means lower.</p>
       <div class="table-wrap">
         <table class="sigs">
           <thead><tr><th scope="col">#</th><th scope="col">Comparison</th><th scope="col">Condition</th><th scope="col">Site</th><th scope="col">Method</th><th scope="col">Signatures</th></tr></thead>
