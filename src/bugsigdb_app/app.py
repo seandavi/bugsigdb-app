@@ -108,9 +108,10 @@ mcp_app = mcp.streamable_http_app(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Plan every query for its own values: after five runs Postgres would switch to a one-size plan, and pages of broad
-    # taxa went from 1.0 s to 4.9 s (/taxon/2) and 0.6 s to 2.3 s (/taxon/1239).
+    # taxa went from 1.0 s to 4.9 s (/taxon/2) and 0.6 s to 2.3 s (/taxon/1239). No JIT: right after a rebuild the new
+    # tables have no statistics, estimates are huge, and compiling took 0.4 s of a search that takes 5 ms.
     state["pool"] = app.state.pool = await asyncpg.create_pool(
-        os.environ["DATABASE_URL"], server_settings={"plan_cache_mode": "force_custom_plan"})
+        os.environ["DATABASE_URL"], server_settings={"plan_cache_mode": "force_custom_plan", "jit": "off"})
     async with mcp.session_manager.run():
         yield
     await state.pop("pool").close()

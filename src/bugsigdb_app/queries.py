@@ -32,11 +32,14 @@ def origin_of(study_id: str) -> str:
     return f"case when {study_id} = {SANDBOX} then 'sandbox' else 'bugsigdb' end as origin"
 
 
-def sandbox_signatures(tax_id: str) -> str:
-    """SQL column `n_sandbox_signatures`: sandbox signatures of the taxon in the expression `tax_id` or below it."""
-    return f"""(select count(distinct sx.bsdb_id) from bsdb.signature sg
-        join bsdb.signature_taxon sx using (bsdb_id) join bsdb.taxon_ancestor sa on sa.tax_id = sx.tax_id
-        where sg.study_id = {SANDBOX} and sa.ancestor_id = {tax_id}) as n_sandbox_signatures"""
+# per taxon, its sandbox signatures and studies, its own and below. Join it (`using (tax_id)`) so that it is
+# worked out once per query, from the sandbox side: a study page asks about thousands of taxa.
+SANDBOX_TAXA = f"""(select sa.ancestor_id as tax_id, count(distinct sx.bsdb_id) as signatures,
+           count(distinct sg.study_id) as studies
+    from bsdb.signature sg join bsdb.signature_taxon sx using (bsdb_id)
+    join bsdb.taxon_ancestor sa on sa.tax_id = sx.tax_id
+    where sg.study_id = {SANDBOX} group by 1) as sandbox"""
+N_SANDBOX_SIGNATURES = "coalesce(sandbox.signatures, 0) as n_sandbox_signatures"
 
 
 def rows(rs) -> list[dict[str, Any]]:
@@ -60,17 +63,18 @@ async def get_taxon(pool: asyncpg.Pool, tax_id: int, signature_limit: int = 100)
     """A taxon card: lineage, children, signature summary and list (own and descendants'), traits."""
     async with pool.acquire() as c:
         taxon = await c.fetchrow(f"""
-            select tax_id, name, rank, n_signatures, n_studies, n_increased, n_decreased, {sandbox_signatures('$1')},
-                   (select count(distinct s.study_id) {SUBTREE} and s.study_id = {SANDBOX}) as n_sandbox_studies
-            from bsdb.taxon where tax_id = $1""", tax_id)
+            select tax_id, name, rank, n_signatures, n_studies, n_increased, n_decreased, {N_SANDBOX_SIGNATURES},
+                   coalesce(sandbox.studies, 0) as n_sandbox_studies
+            from bsdb.taxon left join {SANDBOX_TAXA} using (tax_id) where tax_id = $1""", tax_id)
         if taxon is None:
             return None
         lineage = await c.fetch("""
             select t.tax_id, t.name, t.rank from bsdb.taxon_ancestor a join bsdb.taxon t on t.tax_id = a.ancestor_id
             where a.tax_id = $1 and a.depth > 0 order by a.depth desc""", tax_id)
         children = await c.fetch(f"""
-            select tax_id, name, rank, n_signatures, {sandbox_signatures('t.tax_id')}
-            from bsdb.taxon t where parent_id = $1 order by n_signatures desc, name""", tax_id)
+            select tax_id, name, rank, n_signatures, {N_SANDBOX_SIGNATURES}
+            from bsdb.taxon left join {SANDBOX_TAXA} using (tax_id)
+            where parent_id = $1 order by n_signatures desc, name""", tax_id)
         direction = await c.fetch(f"""
             select coalesce(s.direction, 'NA') as direction, count(distinct s.bsdb_id) as n {SUBTREE}
             group by 1 order by n desc""", tax_id)
@@ -128,8 +132,8 @@ async def search_taxa(pool: asyncpg.Pool, q: str, limit: int = 20) -> list[dict[
     """Taxa whose name contains `q` (case-insensitive) or with that NCBI ID, most-studied first."""
     return rows(await pool.fetch(f"""
         select tax_id, name, rank, n_signatures as signatures, n_increased, n_decreased,
-               {sandbox_signatures('t.tax_id')}
-        from bsdb.taxon t
+               {N_SANDBOX_SIGNATURES}
+        from bsdb.taxon left join {SANDBOX_TAXA} using (tax_id)
         where name ilike '%' || $1 || '%' or tax_id::text = $1
         order by (lower(name) = lower($1)) desc, (lower(name) like lower($1) || '%') desc,
                  n_signatures desc, name
@@ -138,8 +142,8 @@ async def search_taxa(pool: asyncpg.Pool, q: str, limit: int = 20) -> list[dict[
 
 async def top_taxa(pool: asyncpg.Pool, rank: str, limit: int = 12) -> list[dict[str, Any]]:
     return rows(await pool.fetch(f"""
-        select tax_id, name, rank, n_signatures, n_studies, n_increased, n_decreased, {sandbox_signatures('t.tax_id')}
-        from bsdb.taxon t where rank = $1 order by n_signatures desc limit $2""", rank, limit))
+        select tax_id, name, rank, n_signatures, n_studies, n_increased, n_decreased, {N_SANDBOX_SIGNATURES}
+        from bsdb.taxon left join {SANDBOX_TAXA} using (tax_id) where rank = $1 order by n_signatures desc limit $2""", rank, limit))
 
 
 async def stats(pool: asyncpg.Pool) -> dict[str, int]:
@@ -165,8 +169,8 @@ STUDY_SUMMARY = "select study_id, name, title, year, pmid, doi, journal, origin 
 
 # per-signature taxa, most-studied first
 SIGNATURE_TAXA = f"""
-    select st.bsdb_id, t.tax_id, t.name, t.rank, t.n_signatures, {sandbox_signatures('t.tax_id')}
-    from bsdb.signature_taxon st join bsdb.taxon t using (tax_id)
+    select st.bsdb_id, t.tax_id, t.name, t.rank, t.n_signatures, {N_SANDBOX_SIGNATURES}
+    from bsdb.signature_taxon st join bsdb.taxon t using (tax_id) left join {SANDBOX_TAXA} using (tax_id)
     where st.bsdb_id = any($1::text[])
     order by st.bsdb_id, t.n_signatures desc, t.name
 """
@@ -411,12 +415,13 @@ async def search(pool: asyncpg.Pool, q: str, per_kind: int = 5, kind: str | None
         )
         select r.*,
                case when kind = 'study' then case when key = {SANDBOX} then 'sandbox' else 'bugsigdb' end end as origin,
-               case kind when 'taxon' then (select n_sandbox_signatures from (select {sandbox_signatures('r.key::int')}) t)
+               case kind when 'taxon' then coalesce(sandbox.signatures, 0)
                          when 'condition' then (
                              select count(*) from bsdb.experiment_condition ec
                              join bsdb.signature sg using (study_id, experiment_id)
                              where ec.ontology_id = r.key and ec.study_id = {SANDBOX}) end as n_sandbox_signatures
-        from ranked r where rn <= $4 order by kind, rn""", lq, is_id, kind, per_kind)
+        from ranked r left join {SANDBOX_TAXA} on r.kind = 'taxon' and sandbox.tax_id::text = r.key
+        where rn <= $4 order by kind, rn""", lq, is_id, kind, per_kind)
     groups: dict[str, dict] = {}
     for r in rs:
         g = groups.setdefault(r["kind"], {"kind": r["kind"], "total": r["total"], "results": []})
