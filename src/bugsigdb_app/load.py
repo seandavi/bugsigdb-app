@@ -99,7 +99,8 @@ create table signature_taxon (
     primary key (bsdb_id, tax_id)
 );
 create table source_row (  -- the public dump as fetched, so records can be read and the database rebuilt without it
-    bsdb_id text primary key,
+    ord integer primary key,  -- place in the dump: ties between rows are settled by order
+    bsdb_id text not null unique,
     row jsonb not null
 );
 create table trait (
@@ -317,7 +318,7 @@ async def main() -> None:
     if len(rows) < len(dump):
         print(f"dropped {len(dump) - len(rows)} rows that repeat a BSDB ID")
     tables = build_bsdb(rows)
-    tables["source_row"] = [(r["BSDB ID"], json.dumps(r)) for r in rows]
+    tables["source_row"] = [(i, r["BSDB ID"], json.dumps(r)) for i, r in enumerate(rows)]
     tables["taxon_ancestor"] = closure(tables["taxon"])
     keep = {t[0] for t in tables["taxon"]}
     tables["trait"] = [t for text in texts[1:] for t in build_traits(read_csv(text), keep)]

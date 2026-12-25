@@ -32,17 +32,32 @@ def test_round_trip_small():
     assert to_rows(from_rows(ROWS)["1"], lineages(ROWS)) == ROWS
 
 
+def test_lineages_include_ancestors():
+    assert lineages(ROWS)[2] == ("2", "d__Bacteria")
+
+
+@pytest.mark.parametrize("bad", [
+    ROWS[0],  # repeated ID
+    ROWS[1] | {"BSDB ID": "bsdb:1/1/3", "Condition": "Obesity"},  # disagrees about the experiment
+    ROWS[1] | {"BSDB ID": "bsdb:1/1/3", "DOI": ""},  # empty, not NA
+])
+def test_rows_that_would_lose_data_are_refused(bad):
+    with pytest.raises(ValueError):
+        from_rows([*ROWS, bad])
+
+
 @pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs a loaded database: run `just test`")
 async def test_all_of_bugsigdb_round_trips():
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
     try:
-        rows = [json.loads(r["row"]) for r in await conn.fetch("select row from bsdb.source_row")]
+        rows = [json.loads(r["row"]) for r in await conn.fetch("select row from bsdb.source_row order by ord")]
     finally:
         await conn.close()
     assert len(rows) > 17000
     lineage = lineages(rows)
     # through JSON, as a stored version would go
     records = json.loads(json.dumps(from_rows(rows)))
-    back = {r["BSDB ID"]: r for record in records.values() for r in to_rows(record, lineage)}
-    different = [r["BSDB ID"] for r in rows if back.pop(r["BSDB ID"], None) != r]
-    assert different == [] and back == {}
+    back = [r for record in records.values() for r in to_rows(record, lineage)]
+    assert len(back) == len(rows)
+    by_id = {r["BSDB ID"]: r for r in back}
+    assert [r["BSDB ID"] for r in rows if by_id.get(r["BSDB ID"]) != r] == []

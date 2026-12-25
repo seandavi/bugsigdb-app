@@ -6,7 +6,7 @@ A record is one study as a nested document, the shape people edit and the unit t
      "experiments": [{"n": 1, "fields": {...},
                       "signatures": [{"n": 1, "fields": {...}, "taxa": [{"tax_id": 853}, ...]}]}]}
 
-`from_rows` and `to_rows` are inverses, so the CSV export and publishing (which feeds a record's
+`from_rows` and `to_rows` are inverses (rows that would not survive the trip are refused), so the CSV export and publishing (which feeds a record's
 rows to the same loader as the public dump) share one path. Field values stay the dump's own text;
 checking them is `checks`' job, not this module's. Blank is None.
 """
@@ -44,14 +44,15 @@ HEADER = [
 
 
 def lineages(rows: Iterable[Row]) -> dict[int, tuple[str, str]]:
-    """Each taxon's ID path and name path as the dump writes them (every taxon has exactly one)."""
+    """ID path and name path, as the dump writes them, of every taxon in the rows and all its ancestors."""
     out = {}
     for r in rows:
         if na(r["NCBI Taxonomy IDs"]) is None:
             continue
         for ids, names in zip(r["NCBI Taxonomy IDs"].split(";"), r["MetaPhlAn taxon names"].split(","), strict=True):
-            if ids:
-                out[int(ids.rsplit("|", 1)[-1])] = (ids, names)
+            id_path, name_path = ids.split("|"), names.split("|")
+            for i in range(len(id_path) if ids else 0):
+                out[int(id_path[i])] = ("|".join(id_path[:i + 1]), "|".join(name_path[:i + 1]))
     return out
 
 
@@ -68,16 +69,25 @@ def _fields(row: Row, columns: dict[str, str]) -> dict[str, str | None]:
 
 
 def from_rows(rows: Iterable[Row]) -> dict[str, Record]:
-    """Records by study ID. IDs must not repeat (see load.drop_duplicate_ids)."""
+    """Records by study ID. Raises ValueError on rows a record can't hold: a repeated ID (see
+    load.drop_duplicate_ids), an empty cell (the dump writes NA), or rows that disagree about their study
+    or experiment."""
+    seen = set()
     records: dict[str, Record] = {}
     experiments: dict[tuple[str, int], dict[str, Any]] = {}
     for r in rows:
+        if r["BSDB ID"] in seen or "" in r.values():
+            raise ValueError(f"{r['BSDB ID']}: repeated ID or empty cell")
+        seen.add(r["BSDB ID"])
         study_id, n, signature_n = parse_bsdb_id(r["BSDB ID"])
+        study_fields, experiment_fields = _fields(r, STUDY_FIELDS), _fields(r, EXPERIMENT_FIELDS)
         if study_id not in records:
-            records[study_id] = {"study_id": study_id, "fields": _fields(r, STUDY_FIELDS), "experiments": []}
+            records[study_id] = {"study_id": study_id, "fields": study_fields, "experiments": []}
         if (study_id, n) not in experiments:
-            experiments[study_id, n] = {"n": n, "fields": _fields(r, EXPERIMENT_FIELDS), "signatures": []}
+            experiments[study_id, n] = {"n": n, "fields": experiment_fields, "signatures": []}
             records[study_id]["experiments"].append(experiments[study_id, n])
+        if records[study_id]["fields"] != study_fields or experiments[study_id, n]["fields"] != experiment_fields:
+            raise ValueError(f"{r['BSDB ID']}: disagrees with another row about its study or experiment")
         if signature_n is not None:
             experiments[study_id, n]["signatures"].append(
                 {"n": signature_n, "fields": _fields(r, SIGNATURE_FIELDS), "taxa": _taxa(r)})
