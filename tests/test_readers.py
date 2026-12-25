@@ -40,7 +40,8 @@ from bugsigdb_app.records import HEADER, to_rows
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
 
 PAGES = ["/", "/studies", "/conditions", "/condition/EFO:1", "/taxon/216851", "/search?q=paper&kind=study",
-         "/search?q=b", "/study/100", "/study/100/experiment/1", "/study/100/experiment/1/signature/1"]
+         "/search?q=b", "/study/100", "/study/100/experiment/1", "/study/100/experiment/1/signature/1",
+         "/matrix", "/matrix/studies/EFO:1/216851"]
 
 EXPORT = "/export/full_dump.csv"
 # answers that take several statements, and those that take one but read several tables

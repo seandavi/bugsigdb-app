@@ -5,8 +5,9 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import asyncpg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
@@ -146,6 +147,16 @@ if os.environ.get("CURATION") == "1":  # off on the public site: anyone who can 
 app.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
 
 
+@app.exception_handler(asyncpg.DataError)
+async def impossible_id(request: Request, exc: asyncpg.DataError):
+    """An address with a number too large for the database, or a NUL character: nothing has that ID."""
+    if request.method != "GET" or type(exc) not in (asyncpg.DataError, asyncpg.CharacterNotInRepertoireError):
+        raise exc  # its subclasses are errors in a query
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "not found"}, 404)
+    return web.render(request, "404.html", status=404, what=request.url.path)
+
+
 def found(x, what: str):
     if x is None:
         raise HTTPException(404, f"{what} not found")
@@ -198,6 +209,18 @@ async def api_list_conditions(q: str = "", limit: int = 2000):
 @app.get("/api/conditions/{ontology_id}", tags=["conditions"])
 async def api_get_condition(ontology_id: str, taxa_limit: int = 150, min_signatures: int = 2):
     return found(await queries.get_condition(pool(), ontology_id, taxa_limit, min_signatures), "condition")
+
+
+@app.get("/api/matrix", tags=["conditions"])
+async def api_get_matrix(site: str = "feces", rank: str = "genus", c: web.Terms = (), t: web.Terms = (),
+                         n_conditions: int = 10, n_taxa: int = 25):
+    """How many studies report each taxon only increased, only decreased or both, in each condition at one body site.
+    `c` and `t` choose conditions and taxa by ID or name. A taxon's `cells` are in the order of `conditions`; null means
+    that no study reports it, which is not evidence of no change."""
+    if rank not in queries.MATRIX_RANKS:
+        raise HTTPException(422, f"rank must be one of {', '.join(queries.MATRIX_RANKS)}")
+    m = await queries.get_matrix(pool(), site, rank, c, t, max(1, min(n_conditions, 50)), max(1, min(n_taxa, 500)))
+    return {k: v for k, v in m.items() if k != "choices"}
 
 
 @app.get("/healthz")

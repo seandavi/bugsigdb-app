@@ -71,7 +71,8 @@
         <h2>Conditions</h2>
         <p class="legend"><span class="down">◀ decreased</span><span class="up">increased ▶</span></p>
       </div>
-      <p class="hint">Signatures per condition, split by direction in the case group. Top {{ t.conditions|length }} by signature count.</p>
+      <p class="hint">Signatures per condition, split by direction in the case group. Top {{ t.conditions|length }} by signature count.
+        {% if t.body_sites %}{% set site = t.body_sites[0].body_site.split(',')[0]|lower %}To count studies instead: <a href="/matrix?site={{ site|urlq }}{% if t.rank in RANK_PLURALS %}&amp;rank={{ t.rank }}{% endif %}&amp;t={{ t.tax_id }}">compare conditions in {{ site }}</a>.{% endif %}</p>
       <ul class="diverge">
         {% for c in t.conditions %}
         <li>

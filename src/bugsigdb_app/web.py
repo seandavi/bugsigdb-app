@@ -3,9 +3,10 @@
 import re
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import quote
+from typing import Annotated
+from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
@@ -180,3 +181,42 @@ async def condition(request: Request, ontology_id: str):
     scale = max((max(t["increased"], t["decreased"]) for t in c["taxa"]), default=1) or 1
     return render(request, "condition.html", c=c, scale=scale,
                   max_site=max((b["n"] for b in c["body_sites"]), default=1))
+
+
+Terms = Annotated[list[str], Query()]
+RANK_PLURALS = {"genus": "genera", "species": "species", "family": "families", "phylum": "phyla"}
+
+
+def leaning(cell: dict) -> str:
+    """How a cell of the matrix looks. No direction for one or two studies: that would read as a finding."""
+    if cell["n_studies"] < 3:
+        return "few"
+    return next((d for d in ("increased", "decreased") if cell[d] >= 0.8 * cell["n_studies"]), "mixed")
+
+
+templates.env.globals.update(leaning=leaning, RANK_PLURALS=RANK_PLURALS)
+
+
+@router.get("/matrix")
+async def matrix(request: Request, site: str = "feces", rank: str = "genus", c: Terms = (),
+                 t: Terms = (), columns: str = "10", rows: str = "25"):
+    rank = rank if rank in queries.MATRIX_RANKS else "genus"
+    columns, rows = columns if columns in ("20", "40") else "10", rows if rows in ("50", "100") else "25"
+    # a form field can name several: "obesity; parkinson"
+    c, t = ([x for value in values for x in value.split(";") if x.strip()][:100] for values in (c, t))
+    m = await queries.get_matrix(request.app.state.pool, site.strip() or "feces", rank, c, t, int(columns), int(rows))
+
+    kept = {k: m["chosen"][k] + [u["term"] for u in m["unclear"][k]] for k in ("conditions", "taxa")}
+
+    def query(c: list = kept["conditions"], t: list = kept["taxa"]) -> str:
+        return urlencode([("site", m["body_site"].lower()), ("rank", rank), *(("c", x) for x in c), *(("t", x) for x in t),
+                          *([("columns", columns)] * (columns != "10")), *([("rows", rows)] * (rows != "25"))])
+    return render(request, "matrix.html", m=m, query=query, columns=columns, rows=rows)
+
+
+@router.get("/matrix/studies/{ontology_id}/{tax_id}")
+async def matrix_cell(request: Request, ontology_id: str, tax_id: int, site: str = "feces"):
+    x = await queries.get_matrix_cell(request.app.state.pool, site, ontology_id, tax_id)
+    if x is None:
+        return render(request, "404.html", status=404, what=f"{ontology_id} with NCBI taxon {tax_id}")
+    return render(request, "matrix_cell.html", x=x, site=site.lower(), back=request.url.query)

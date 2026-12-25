@@ -22,6 +22,10 @@ def client():
     ("/conditions", "Parkinson"),
     ("/condition/MONDO:0005180", "Parkinson"),
     ("/studies", "/study/"),
+    ("/matrix", "Faecalibacterium"),
+    ("/matrix?site=saliva&rank=phylum&c=nothing%3B%3B%25&t=2147483648&columns=x", "Nothing here is called"),
+    ("/matrix?site=nowhere&t=816", "No study"),
+    ("/api/matrix?c=parkinson%27s+disease", "MONDO:0005180"),
     ("/api/taxa/239934", "Akkermansia"),
     ("/api/conditions/MONDO:0005180", "Parkinson"),
     ("/healthz", "true"),
@@ -41,5 +45,5 @@ def test_study_experiment_and_signature_pages(client):
 
 
 def test_missing_things_are_404(client):
-    for path in ("/taxon/1", "/study/nope", "/condition/EFO:nope", "/api/taxa/1"):
+    for path in ("/taxon/1", "/study/nope", "/condition/EFO:nope", "/api/taxa/1", "/matrix/studies/EFO:nope/816"):
         assert client.get(path).status_code == 404, path

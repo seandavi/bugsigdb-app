@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% from "_macros.html" import taxname, rank, study_counts, sandbox_count %}
+{% set site = m.body_site|lower %}
+{% set ranks = RANK_PLURALS[m.rank] %}
+{% set n_sandbox = m.conditions|sum(attribute='n_sandbox_studies') %}
+{% block title %}Compare conditions: {{ ranks }} in {{ site }} · BugSigDB Explorer{% endblock %}
+{% block description %}How many studies of each condition report a taxon increased, decreased or both, in {{ site }}.{% endblock %}
+
+{% macro choice(what, name, chosen, options, example) %}
+<div class="field">
+  <label for="mx-{{ name }}">{{ 'Add' if chosen else 'Only these' }} {{ what }}</label>
+  <input id="mx-{{ name }}" name="{{ name }}" type="text" list="mx-{{ name }}-list" placeholder="{{ example }}" autocomplete="off">
+  <datalist id="mx-{{ name }}-list">{% for x in options[:500] %}<option value="{{ x.name }}">{% endfor %}</datalist>
+</div>
+{% endmacro %}
+
+{% macro ask(what, name, chosen, unclear, key) %}
+{% for u in unclear %}
+<p class="mx-unclear" role="status">{% if u.n %}<b>“{{ u.term }}” fits {{ u.n }} {{ what }}. Which one?</b>
+  {% for x in u.matches %}<a href="/matrix?{{ query(**{name: chosen + [x[key]] + unclear|map(attribute='term')|reject('eq', u.term)|list}) }}">{{ x.name }}</a> <small>({% if x.rank %}{{ x.rank }}, {% endif %}{{ x[key] }}, {{ x.n_studies|num }} stud{{ 'y' if x.n_studies == 1 else 'ies' }})</small>{{ ', ' if not loop.last }}{% endfor %}{% if u.n > 8 %}, or type more of the name{% endif %}.
+  {%- else %}<b>Nothing here is called “{{ u.term }}”.</b>{% endif %}</p>
+{% endfor %}
+{% endmacro %}
+
+{% block main %}
+<div class="wrap page matrix wide">
+  <h1 class="page-title flush">Compare conditions</h1>
+  <p class="lede">Which taxa do studies of a condition report as increased or decreased? Every cell counts studies, not signatures, and opens the list of them.</p>
+  {% if n_sandbox %}<p class="sbx-note" role="note"><b>Includes sandbox data, not part of BugSigDB:</b> studies curated on this site are counted, and marked “from sandbox”.</p>{% endif %}
+
+  <form class="panel mx-form" action="/matrix">
+    <div class="field"><label for="mx-site">Body site</label>
+      <select id="mx-site" name="site">
+        {% for s in m.choices.sites %}<option value="{{ s.name|lower }}"{{ ' selected' if s.name|lower == site }}>{{ s.name }} ({{ s.n_studies|num }} stud{{ 'y' if s.n_studies == 1 else 'ies' }})</option>{% endfor %}
+      </select></div>
+    <div class="field"><label for="mx-rank">Rank</label>
+      <select id="mx-rank" name="rank">{% for r in RANK_PLURALS %}<option{{ ' selected' if r == m.rank }}>{{ r }}</option>{% endfor %}</select></div>
+    {{ choice('conditions', 'c', m.chosen.conditions, m.choices.conditions, 'e.g. asthma; eczema') }}
+    {{ choice('taxa', 't', m.chosen.taxa, m.choices.taxa, 'e.g. Blautia; Roseburia') }}
+    <div class="field"><label for="mx-columns">Columns</label>
+      <select id="mx-columns" name="columns">{% for n in ('10', '20', '40') %}<option value="{{ n }}"{{ ' selected' if n == columns }}>{{ n }} conditions</option>{% endfor %}</select></div>
+    <div class="field"><label for="mx-rows">Rows</label>
+      <select id="mx-rows" name="rows">{% for n in ('25', '50', '100') %}<option value="{{ n }}"{{ ' selected' if n == rows }}>{{ n }} taxa</option>{% endfor %}</select></div>
+    <button class="btn primary">Show</button>
+    {{ ask('conditions', 'c', m.chosen.conditions, m.unclear.conditions, 'ontology_id') }}
+    {{ ask('taxa', 't', m.chosen.taxa, m.unclear.taxa, 'tax_id') }}
+    {% if m.chosen.conditions or m.chosen.taxa %}
+    <ul class="chips mx-chosen" aria-label="Chosen">
+      {% for x in m.conditions if x.ontology_id in m.chosen.conditions %}<li><input type="hidden" name="c" value="{{ x.ontology_id }}"><a href="/matrix?{{ query(c=m.chosen.conditions|reject('eq', x.ontology_id)|list) }}"><span class="sr-only">Remove </span>{{ x.name }} <span aria-hidden="true">✕</span></a></li>{% endfor %}
+      {% for x in m.taxa if x.tax_id in m.chosen.taxa %}<li><input type="hidden" name="t" value="{{ x.tax_id }}"><a href="/matrix?{{ query(t=m.chosen.taxa|reject('eq', x.tax_id)|list) }}"><span class="sr-only">Remove </span>{{ taxname(x, link=false) }} <span aria-hidden="true">✕</span></a></li>{% endfor %}
+      <li><a href="/matrix">Start over</a></li>
+    </ul>
+    {% endif %}
+  </form>
+
+  <section class="panel" aria-labelledby="mx-what">
+    <h2 id="mx-what">{{ 'Chosen taxa' if m.chosen.taxa else ranks|capitalize }} in {{ site }}, by condition</h2>
+    <p class="hint">
+      {%- if m.chosen.conditions %}The conditions you chose
+      {%- elif m.chosen.taxa %}The {{ m.conditions|length }} conditions with the most studies that report the taxa you chose
+      {%- else %}The {{ m.conditions|length }} conditions with the most studies in {{ site }}{% endif %}
+      {%- if not m.chosen.taxa %}, and the {{ m.taxa|length }} {{ ranks }} (of {{ m.n_taxa|num }}) that the largest number of those studies report{% endif %}.
+      A study that names a taxon below one of these, such as a species of a genus, counts for it too.</p>
+    <div class="mx-key">
+      <div class="mx-example mx-cell mixed" aria-hidden="true">{{ study_counts({'increased': 8, 'decreased': 3, 'both': 1, 'n_studies': 12}, 40) }}</div>
+      <ul>
+        <li><b>Example:</b> 12 of the 40 studies of a condition report the taxon. <span class="mx-decreased">▼ 3 only decreased</span>, <span class="mx-both">⇅ 1 both directions</span>, <span class="mx-increased">▲ 8 only increased</span>.</li>
+        <li><span class="mx-swatch decreased"></span><b>Blue</b>: at least 80% of the studies that report the taxon report it only decreased. <span class="mx-swatch increased"></span><b>Orange</b>: at least 80% report it only increased. <b>Mixed</b>: neither.</li>
+        <li><i>Too few to say</i>: only one or two studies report the taxon, which is not a pattern. <b>–</b> No study reports it.</li>
+      </ul>
+    </div>
+    <p class="mx-caveat"><b>What is not known.</b> The other studies (28 of 40 in the example) may have found no change or not looked: BugSigDB rarely records which.
+      “Increased” means higher in group 1, the case group, which for some conditions is a treatment or a diet.
+      Studies of animals count too. Open a cell to see which groups each study compared.</p>
+
+    {% if m.taxa and m.conditions %}
+    {% set names = m.taxa|map(attribute='name')|list %}
+    <div class="table-wrap mx-wrap" tabindex="0" role="region" aria-labelledby="mx-what">
+      <table class="mx">
+        <caption class="sr-only">Number of studies that report each taxon increased, decreased or both, by condition, in {{ site }}</caption>
+        <thead><tr><th scope="col">{{ 'Taxon' if m.chosen.taxa else m.rank|capitalize }}</th>
+          {% for x in m.conditions %}<th scope="col"><a href="/condition/{{ x.ontology_id|urlq }}">{{ x.name }}</a> <small>{{ x.n_studies|num }} stud{{ 'y' if x.n_studies == 1 else 'ies' }}</small>{{ sandbox_count(x.n_sandbox_studies) }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for t in m.taxa %}
+        <tr><th scope="row">{{ taxname(t) }}{% if m.chosen.taxa %} {{ rank(t.rank) }}{% endif %}{% if names.count(t.name) > 1 %} <small>NCBI {{ t.tax_id }}</small>{% endif %}</th>
+          {% for x in m.conditions %}{% set cell = t.cells[loop.index0] %}
+          {% if cell %}<td class="mx-cell {{ leaning(cell) }}"><a href="/matrix/studies/{{ x.ontology_id|urlq }}/{{ t.tax_id }}?{{ query() }}"><span class="sr-only">{{ t.name }}{% if names.count(t.name) > 1 %} (NCBI {{ t.tax_id }}){% endif %}, {{ x.name }}: </span>{{ study_counts(cell, x.n_studies) }}{{ sandbox_count(cell.n_sandbox_studies) }}</a></td>
+          {%- else %}<td class="mx-cell none"><span aria-hidden="true">–</span><span class="sr-only">no study reports it</span></td>{% endif %}
+          {% endfor %}</tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<p class="empty">No study in BugSigDB reports a taxon here. Try another body site or rank.</p>{% endif %}
+  </section>
+
+  <details class="panel"><summary>How studies are counted</summary>
+    <ul>
+      <li>A study counts once in a cell, however many experiments or signatures it has. It counts as “both directions” if some of them report the taxon, or taxa below it, increased and others decreased.</li>
+      <li>A study counts in the column of every condition it compares, under the exact term BugSigDB recorded: Crohn's disease is not added to inflammatory bowel disease.</li>
+      <li>An experiment with samples from several body sites counts for each. Studies of any host count, animals included.</li>
+      <li>Taxa without an NCBI ID, and signatures without a direction, are left out.</li>
+      <li>No statistics are computed. Studies differ in size and methods, and are published more often when they find a difference.</li>
+    </ul>
+  </details>
+</div>
+{% endblock %}
