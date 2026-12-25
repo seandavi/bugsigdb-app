@@ -17,9 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 import asyncpg
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
-from test_curation import load, upstream
+from test_curation import ANA, load, upstream
 from test_vocab import build_vocab, execute, new_database
 
+from bugsigdb_app import curation
 from bugsigdb_app.load import LOCK
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
@@ -438,6 +439,41 @@ def test_the_term_picker_by_keyboard(site, browser):
     expect(box).to_have_value("xyzzy")
 
 
+@pytest.mark.parametrize("width, height, pmid", [(1280, 900, "90000026"), (390, 844, "90000027")])
+def test_suggestions_open_clear_of_the_save_bar(site, browser, width, height, pmid):
+    page = as_person(browser, site, "Ben", viewport={"width": width, "height": height})
+    start(page, pmid)
+    page.get_by_role("link", name="Add the first experiment").click()
+    many = [{"value": f"EFO:{n}|Term {n}", "label": f"Term {n}", "note": f"EFO:{n}", "n": 0, "exact": False} for n in range(8)]
+    page.route("**/curate/find?*", lambda route: route.fulfill(json=many))
+    box, options = page.get_by_role("combobox", name="Body site"), page.locator(".suggest").get_by_role("option")
+
+    def spot(at: Locator) -> tuple[float, float]:
+        """The middle of it, if nothing covers that."""
+        r = at.bounding_box()
+        x, y = r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+        assert at.evaluate("(e, [x, y]) => e.contains(document.elementFromPoint(x, y))", [x, y])
+        return x, y
+
+    for mouse in (True, False):
+        box.evaluate("""e => scrollBy(0, e.getBoundingClientRect().bottom + 4
+                                         - document.querySelector(".savebar").getBoundingClientRect().top)""")
+        page.mouse.click(*spot(box))
+        page.keyboard.type("term")
+        expect(options).to_have_count(8)
+        rect = options.first.locator("..").bounding_box()
+        assert rect["y"] + rect["height"] <= page.locator(".savebar").bounding_box()["y"]
+        spot(box)
+        if mouse:
+            page.mouse.click(*spot(options.nth(3)))
+        else:
+            for _ in range(8):
+                page.keyboard.press("ArrowDown")
+            spot(options.last)
+            page.keyboard.press("Enter")
+        expect(page.get_by_role("checkbox", name="Term 3" if mouse else "Term 7")).to_be_checked()
+
+
 def test_nothing_typed_is_lost(site, browser):
     page = as_person(browser, site, "Ana")
     start(page, "90000004")
@@ -558,8 +594,16 @@ def test_two_tabs_that_change_the_same_thing(site, browser, script):
     group0, taxa = alert.get_by_role("group").all()
     expect(taxa).to_contain_text("Mine, as below: 2 taxa, with Bacillus")
     expect(taxa).to_contain_text("The other tab’s: 2 taxa, with Faecalibacterium prausnitzii")
-    group0.get_by_label("Mine, as below: Reference").check()
+    b.goto(f"/curate/study/{pmid}/experiment/1")
+    b.get_by_label("Group 0: the reference").fill("Volunteers")
+    save(b)
+    expect(b.get_by_text("Saved experiment 1")).to_be_visible()
+    group0.get_by_label("The other tab’s: Healthy").check()
     taxa.get_by_label("The other tab’s").check()
+    save(a)  # Healthy is not what the other tab has any more
+    expect(alert.locator("legend")).to_have_text(["Group 0: the reference"])
+    expect(alert).to_contain_text("The other tab’s: Volunteers")
+    alert.get_by_label("Mine, as below: Reference").check()
     save(a)
     expect(a.get_by_text("Saved experiment 1")).to_be_visible()
     one = a.locator("#experiment-1")
@@ -781,6 +825,42 @@ def test_discarding_a_draft(site, browser):
     expect(old_tab.get_by_role("alert")).to_contain_text("This draft was discarded and started again")
     page.reload()
     expect(page.locator("#experiment-1 summary")).to_contain_text("vs Controls")
+
+
+@pytest.mark.parametrize("act, pmid", [("save", "90000028"), ("submit", "90000029")])
+def test_race_a_draft_discarded_and_started_again_while_it_is_sent(site, database, browser, act, pmid):
+    page = as_person(browser, site, "Ana")
+    draft(page, pmid)
+    if act == "save":
+        page.goto(f"/curate/study/{pmid}/experiment/1")
+        page.get_by_label("Group 0: the reference").fill("Old")
+    held = threading.Event()
+
+    async def start_again() -> None:
+        """What the other tab does, once the first has looked at the draft and waits for its turn."""
+        conn = await asyncpg.connect(database)
+        async with conn.transaction():
+            await conn.execute(LOCK)
+            held.set()
+            while not await conn.fetchval("select exists (select from pg_locks where locktype = 'advisory' and not granted)"):
+                await asyncio.sleep(0.05)
+            s = await curation.get(conn, pmid)
+            await curation.discard(conn, ANA, pmid, None, s["latest_version"])
+            record = s["record"] | {"fields": s["record"]["fields"] | {"title": "Started again"}}
+            await curation.start(conn, ANA, pmid, record | {"experiments": []})
+            await curation.save(conn, ANA, pmid, record, 1, s["lineage"])
+        await conn.close()
+
+    with ThreadPoolExecutor() as thread:
+        other = thread.submit(asyncio.run, asyncio.wait_for(start_again(), 30))
+        assert held.wait(10)
+        page.get_by_role("button", name="Save experiment" if act == "save" else "Send to review").click()
+        other.result()
+    expect(page.get_by_role("alert")).to_contain_text("This draft was discarded and started again")
+    page.goto(f"/curate/study/{pmid}")
+    expect(page.get_by_role("heading", name="Started again")).to_be_visible()
+    expect(page.locator("#experiment-1 summary")).to_contain_text("vs Controls")
+    expect(page.get_by_role("button", name="Send to review")).to_be_visible()
 
 
 def test_without_script(site, browser):

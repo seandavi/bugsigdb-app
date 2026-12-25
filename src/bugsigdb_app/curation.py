@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import asyncpg
@@ -62,6 +63,14 @@ create table if not exists curation.event (  -- submission, return, approval, or
     at timestamptz not null default now(),
     primary key (study_id, id)
 );
+-- Only if it is missing: `alter table` keeps every reader of the table waiting until the rebuild is done.
+do $$ begin
+    if not exists (select from information_schema.columns where table_schema = 'curation' and table_name = 'study'
+                   and column_name = 'published_upstream_version') then
+        -- upstream_version of the overtaken publication that a correction is to replace, for when that is discarded
+        alter table curation.study add column published_upstream_version integer;
+    end if;
+end $$;
 """
 
 # BugSigDB wins: `overtaken` once it changed a study corrected here, or has a paper first curated here
@@ -159,19 +168,21 @@ async def start_correction(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, 
                         study_id, actor.name, n)
         if study is None or study["overtaken"]:
             await c.execute("""update curation.study set published_version = null, overtaken_at = null,
-                                   upstream_hash = $2, upstream_version = coalesce($3, upstream_version)
+                                   upstream_hash = $2, upstream_version = coalesce($3, upstream_version),
+                                   published_upstream_version = upstream_version
                                where study_id = $1""", study_id, *((upstream[0]["hash"], n) if upstream else (None, None)))
         await _add_version(c, actor, study_id, n, record, lineage)
         return await get(c, study_id)
 
 
 async def save(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: str, record: Record,
-               base_version: int, lineage: Lineages) -> dict[str, Any]:
-    """Save a new version of a draft. `lineage` needs every taxon in the record (`vocab.lineage`)."""
+               base_version: int, lineage: Lineages, at: datetime | None = None) -> dict[str, Any]:
+    """Save a new version of a draft. `lineage` needs every taxon in the record (`vocab.lineage`). With `at`, the time of
+    the version it starts from, a draft discarded and started again is not taken for the same one."""
     _storable(study_id, record, lineage)
     async with _transaction(db) as c:
         study = await _locked(c, study_id)
-        await _need_latest(c, study, base_version)
+        await _need_latest(c, study, base_version, at)
         if study["state"] not in ("draft", "returned"):
             raise Frozen(f"This study is {study['state']} and can't be edited.")
         _only_curator(study, actor)
@@ -181,12 +192,12 @@ async def save(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: st
 
 
 async def submit(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: str, last_event: int | None,
-                 version: int, comment: str | None = None) -> dict[str, Any]:
+                 version: int, comment: str | None = None, at: datetime | None = None) -> dict[str, Any]:
     """Hand a draft to the reviewers. `last_event` is the ID of the last event the person saw, None if there was none;
-    `version` is the version they saw, since a save is not an event."""
+    `version` is the version they saw, since a save is not an event, and `at` its time, as in `save`."""
     async with _transaction(db) as c:
         study = await _locked(c, study_id, last_event)
-        await _need_latest(c, study, version)
+        await _need_latest(c, study, version, at)
         if study["state"] not in ("draft", "returned"):
             raise Frozen(f"This study is already {study['state']}.")
         _only_curator(study, actor)
@@ -224,13 +235,13 @@ async def approve(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id:
 
 
 async def discard(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: str, last_event: int | None,
-                  version: int) -> dict[str, Any] | None:
+                  version: int, at: datetime | None = None) -> dict[str, Any] | None:
     """Give up a draft, naming what the person saw as `submit` does. A study never published here is deleted, and None
     returned. Otherwise its last publication is copied to a new version and is the published one again; the draft stays in
     the history. If a correction had replaced an overtaken publication, that one is overtaken again."""
     async with _transaction(db) as c:
         study = await _locked(c, study_id, last_event)
-        await _need_latest(c, study, version)
+        await _need_latest(c, study, version, at)
         if study["state"] not in ("draft", "returned"):
             raise Frozen(f"This study is {study['state']}, so there is no draft to discard.")
         _only_curator(study, actor)
@@ -244,7 +255,8 @@ async def discard(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id:
         await _add_version(c, actor, study_id, version + 1, json.loads(last["record"]), _lineage(last["lineage"]))
         study = await c.fetchrow("""
             update curation.study set latest_version = $2, published_version = $2,
-                overtaken_at = case when published_version is null then now() else overtaken_at end
+                overtaken_at = case when published_version is null then now() else overtaken_at end,
+                upstream_version = case when published_version is null then published_upstream_version else upstream_version end
             where study_id = $1 returning *""", study_id, version + 1)
         # `study` still has the draft's state, so the event says what it was
         return await _record_event(c, study, actor, "published", None)
@@ -466,7 +478,9 @@ async def _locked(c: asyncpg.Connection, study_id: str, last_event: Any = _ANY) 
     return study
 
 
-async def _need_latest(c: asyncpg.Connection, study: asyncpg.Record, version: int) -> None:
+async def _need_latest(c: asyncpg.Connection, study: asyncpg.Record, version: int, at: datetime | None) -> None:
+    if at and at != await c.fetchval("select at from curation.version where study_id = $1 and n = $2", study["study_id"], version):
+        raise Stale("This draft was discarded and started again after you opened it.", [])
     if study["latest_version"] != version:
         newer = [v for v in (await get(c, study["study_id"]))["versions"] if v["n"] > version]
         raise Stale(f"This study is now at version {study['latest_version']}; you have version {version} open.", newer)

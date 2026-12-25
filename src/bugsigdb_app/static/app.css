@@ -604,6 +604,8 @@ form[aria-busy] :disabled { opacity: .6; cursor: progress; }
 .danger { color: var(--muted); }
 .danger p { margin: 0 0 .5rem; }
 .savebar { position: sticky; bottom: 0; z-index: 15; background: var(--surface); border-top: 1px solid var(--line); padding: .6rem 0; }
+/* a field or a list of suggestions that is scrolled into view must not end up behind it */
+html:has(.savebar) { scroll-padding-bottom: 5rem; }
 .savebar .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.1rem; }
 
 .problems { margin: 0 0 .8rem; }
@@ -643,4 +645,5 @@ form[aria-busy] :disabled { opacity: .6; cursor: progress; }
   .exp-sum { flex-basis: 100%; text-align: left; padding-left: 2.6rem; }
   .exp-body { padding-left: 0; }
   .savebar .btn { flex: 1 1 100%; }
+  html:has(.savebar) { scroll-padding-bottom: 7.5rem; }
 }

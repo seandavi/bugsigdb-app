@@ -73,6 +73,7 @@ function picker(root) {
     input.setAttribute("aria-expanded", String(!!found.length));
     problem.textContent = !none || !q ? "" : `Nothing found for “${q}”. Try fewer letters or another name.`;
     said.textContent = found.length ? `${found.length} to choose from` : "";
+    list.scrollIntoView({ block: "nearest" });  // above the save bar, see app.css
     mark(q ? found.findIndex((o) => o.exact) : -1);
   };
   const search = async () => {
