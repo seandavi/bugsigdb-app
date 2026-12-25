@@ -16,7 +16,7 @@
 <li class="choice{{ ' open' if not r.tax_id }}"{% if first %} id="s{{ s.n }}-open"{% endif %}>
   <fieldset><legend>{% if r.tax_id %}“{{ r.written }}” is the name of more than one taxon. Is this the right one?{% elif r.candidates %}“{{ r.written }}”: which taxon is it?{% else %}“{{ r.written or 'a taxon without a name' }}” is not in NCBI’s taxonomy.{% endif %}</legend>
     {% for c in r.candidates %}
-    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'used ' ~ c.n_used ~ ' times in BugSigDB' if c.n_used else 'not in BugSigDB yet' }}</small></label>
+    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'in ' ~ c.n_used ~ ' BugSigDB experiment' ~ ('s' if c.n_used != 1) if c.n_used else 'not in BugSigDB yet' }}</small></label>
     {% endfor %}
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="|{{ r.written }}"{{ ' checked' if not r.tax_id }}> <span>Decide later</span> <small>keeps the name, marked as having no NCBI ID</small></label>
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value=""> <span>Leave it out</span></label>

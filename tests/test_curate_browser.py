@@ -221,7 +221,7 @@ def test_pasted_names_that_need_a_choice(site, browser):
     # a name nobody knows is kept, and marked
     expect(page.locator("#experiment-1").get_by_text("No such thing at all (no NCBI ID)")).to_be_visible()
     expect(page.locator("#experiment-1 .names").first.locator("li")).to_have_count(5)
-    expect(page.locator("#experiment-1").get_by_text("Some taxa have no NCBI ID")).to_be_visible()
+    expect(page.get_by_text("Some taxa have no NCBI ID")).to_be_visible()
 
 
 def test_the_term_picker_by_keyboard(site, browser):

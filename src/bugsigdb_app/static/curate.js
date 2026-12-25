@@ -2,6 +2,7 @@
 // The server always answers with a whole page; this file puts it in place, so nothing typed is lost on the way.
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const ITALIC = ["genus", "species", "strain"];
 const body = (form) => new URLSearchParams(new FormData(form));
 
 // --- pick terms as you type ---
@@ -38,7 +39,7 @@ function picker(root) {
       const box = el("input");
       Object.assign(box, { type: "checkbox", name: root.dataset.picker, value: o.value, checked: true });
       const label = el("label"), li = el("li");
-      label.append(box, " ", el("span", o.italic ? "tax it" : "", o.label), " ", el("small", "", o.note || ""));
+      label.append(box, " ", el("span", ITALIC.includes(o.note) ? "tax it" : "", o.label), " ", el("small", "", o.note || ""));
       li.append(label);
       picked.append(li);
     }
@@ -55,7 +56,7 @@ function picker(root) {
       li.id = `${list.id}-${i}`;
       li.setAttribute("role", "option");
       const name = el("span", "lbl");
-      name.append(el("span", o.italic ? "it" : "", o.label));
+      name.append(el("span", ITALIC.includes(o.note) ? "it" : "", o.label));
       if (o.matched) name.append(el("small", "", " also called " + o.matched));
       li.append(name, " ", el("span", "n", [o.note, o.n ? o.n.toLocaleString() + "×" : ""].filter(Boolean).join(" · ")));
       li.addEventListener("mousedown", (e) => { e.preventDefault(); take(o); });
