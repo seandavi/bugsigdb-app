@@ -24,7 +24,7 @@ from bugsigdb_app.curate_forms import Form, Typed
 from bugsigdb_app.curation import Actor, Refused, Stale
 from bugsigdb_app.load import RANKS, parse_conditions
 from bugsigdb_app.records import EXPERIMENT_FIELDS, SIGNATURE_FIELDS, STUDY_FIELDS, Lineages, Record
-from bugsigdb_app.web import render, templates
+from bugsigdb_app.web import render, shown, templates
 
 router = APIRouter(prefix="/curate", default_response_class=HTMLResponse, include_in_schema=False)
 
@@ -36,6 +36,9 @@ COOKIE = "curation_person"
 LABELS = (STUDY_FIELDS | EXPERIMENT_FIELDS | SIGNATURE_FIELDS | {"direction": "Direction"}
           | {f.key: f.label for f in (*forms.PAPER, *forms.EXPERIMENT, forms.SOURCE, forms.DESCRIPTION)})
 STATES = {"draft": "Draft", "submitted": "Waiting for review", "returned": "Sent back", "published": "Published"}
+# Studies being approved right now: for the few seconds this takes, the database still has them as waiting for review.
+# ponytail: known to this process only; the site runs as one
+publishing: set[str] = set()
 
 
 # --- who is asking ---
@@ -107,15 +110,6 @@ def sentence(fields: dict[str, str | None], direction: str | None) -> str | None
     return f"{word} in {fields.get('group1') or 'group 1'} than in {fields.get('group0') or 'group 0'}" if word else direction
 
 
-def shown(key: str, value: str | None) -> str:
-    """A field's value for reading."""
-    if value and key == "region_16s":
-        return "V" + value[0] + (f"-V{value[-1]}" if len(value) > 1 else "")
-    if key == "mht":
-        value = {"TRUE": "Yes", "FALSE": "No"}.get(value, value)
-    return ", ".join(split_values(value))
-
-
 def changes(old: Record, new: Record) -> list[dict[str, Any]]:
     """`curation.diff` for reading: [{"n": experiment or None for the paper, "e": it, "items": [...]}], where an item
     has a label and either old and new text, or `added` and `removed` taxa, or a whole experiment or signature."""
@@ -179,9 +173,9 @@ def last_reviewed(study: dict[str, Any]) -> int | None:
 
 
 templates.env.globals.update(
-    taxon_name=taxon_name, sentence=sentence, shown=shown, STATES=STATES, PEOPLE=PEOPLE,
+    taxon_name=taxon_name, sentence=sentence, STATES=STATES, PEOPLE=PEOPLE,
     split_values=split_values, parse_conditions=parse_conditions, place=place, history=history,
-    last_level=forms.last_level, curation_on=True)
+    last_level=forms.last_level, curation_on=True, publishing=publishing)
 templates.env.filters["when"] = lambda d: f"{d.day} {d:%B %Y, %H:%M} UTC"
 
 
@@ -227,7 +221,7 @@ def conflict(path: str, mine: dict[str, Any], theirs: dict[str, Any], lineage: L
     if key == "taxa":
         names = [[t["name"] if t["tax_id"] is None else taxon_name(t["tax_id"], lineage)["name"] for t in s["taxa"]]
                  for s in (a, b)]
-        a, b = (f"{len(xs)} taxa" + (f", with {', '.join(extra)}" if (extra := [x for x in xs if x not in ys]) else "")
+        a, b = (f"{len(xs)} tax{'on' if len(xs) == 1 else 'a'}" + (f", with {', '.join(extra)}" if (extra := [x for x in xs if x not in ys]) else "")
                 for xs, ys in (names, names[::-1]))
         label = "Taxa"
     elif key == "direction":
@@ -251,9 +245,9 @@ def grouped(findings: list[Finding], prefix: str = "") -> dict[str, list[Finding
     return out
 
 
-async def allowed(db: Any) -> dict[str, list[str]]:
+async def allowed(db: Any) -> dict[str, dict[str, int]]:
     lists = [f.key for f in (*forms.PAPER, *forms.EXPERIMENT) if f.kind in forms.LISTS and f.key != "mht"]
-    return {key: await vocab.allowed(db, key) for key in lists} | {"mht": ["TRUE", "FALSE"]}
+    return {key: await vocab.allowed(db, key) for key in lists} | {"mht": {"TRUE": 0, "FALSE": 0}}
 
 
 async def found(db: Any, study_id: str) -> dict[str, Any]:
@@ -397,14 +391,15 @@ async def _study_page(request: Request, study: dict[str, Any], who: Actor, refus
                       comment: str = "", saved: int | None = None, merged: bool = False) -> HTMLResponse:
     base = last_reviewed(study) if study["state"] != "published" else None
     record = study["record"]
+    lineage = {t: p for v in study["versions"] for t, p in v["lineage"].items()}
     return page(
         request, "study.html", who, 409 if refusal else 200, study=study, record=record, refusal=refusal,
         comment=comment, saved=saved, merged=merged, editable=can_edit(study, who), base=base and study["versions"][base - 1],
         base_event=next((e for e in reversed(study["events"]) if e["version"] == base and e["from_state"] == "submitted"
                          and e["to_state"] != "submitted"), None),
         changed=changes(study["versions"][base - 1]["record"], record) if base else None,
-        lineage={t: p for v in study["versions"] for t, p in v["lineage"].items()},
-        findings=check(record, await allowed(request.app.state.pool)), grouped=grouped,
+        lineage=lineage,
+        findings=check(record, await allowed(request.app.state.pool), lineage), grouped=grouped,
         groups=forms.GROUPS, where=forms.WHERE, facts=[*forms.METHODS, *forms.DESIGNED, *forms.DIVERSITY])
 
 
@@ -412,6 +407,8 @@ async def _study_page(request: Request, study: dict[str, Any], who: Actor, refus
 async def act(request: Request, study_id: str, who: Who, form: Posted):
     """Submit, send back, approve, comment, or discard the draft."""
     db, comment, seen = request.app.state.pool, form.one("comment"), form.number("last_event")
+    if form.one("do") == "approve":
+        publishing.add(study_id)
     try:
         start = opened(await found(db, study_id), form)
         if start is None and form.one("do") in ("submit", "discard"):
@@ -432,6 +429,8 @@ async def act(request: Request, study_id: str, who: Who, form: Posted):
                 raise HTTPException(400, "Use one of the buttons on the page.")
     except Refused as e:
         return await _study_page(request, await found(db, study_id), who, e, comment)
+    finally:
+        publishing.discard(study_id)
     return RedirectResponse(url(study_id), 303)
 
 
@@ -505,7 +504,7 @@ async def _experiment_page(request: Request, study: dict[str, Any], who: Actor, 
         rows=typed.rows, asks=typed.asks, removed=typed.removed, allowed=lists, lineage=lineage,
         conflicts=[conflict(path, e, now, lineage) for path in conflicts] if now else [],
         twice={s["n"]: {t for t, k in Counter(t["tax_id"] for t in s["taxa"]).items() if t and k > 1} for s in e["signatures"]},
-        found={} if n == "new" else grouped(check(record, lists), f"experiments/{e['n']}/"),
+        found={} if n == "new" else grouped(check(record, lists, lineage), f"experiments/{e['n']}/"),
         groups=forms.GROUPS, where=forms.WHERE, methods=forms.METHODS, designed=forms.DESIGNED, diversity=forms.DIVERSITY, source=forms.SOURCE,
         description=forms.DESCRIPTION, **ctx)
 
@@ -552,7 +551,11 @@ async def save_experiment(request: Request, study_id: str, n: str, who: Who, for
             done = e | {"signatures": [
                 s for s in e["signatures"] if s["n"] not in typed.removed and
                 (s["n"] in old_ones or s["taxa"] or s["fields"].get("source") or s["fields"].get("description"))]}
-            if n == "new":  # sent again because the first answer got lost
+            if n == "new":
+                # The form starts with a block for each direction, and the paper may have only one of them. From here on
+                # the numbers are part of the signatures' IDs: they never change again.
+                done["signatures"] = [s | {"n": i} for i, s in enumerate(done["signatures"], 1)]
+                # sent again because the first answer got lost
                 for x in study["record"]["experiments"]:
                     if str(x["n"]) not in old and forms.same(x, done):
                         return RedirectResponse(url(study_id) + f"?saved={x['n']}", 303)

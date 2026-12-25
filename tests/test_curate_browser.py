@@ -9,6 +9,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,8 @@ import pytest
 from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
 from test_curation import load, upstream
 from test_vocab import build_vocab, execute, new_database
+
+from bugsigdb_app.load import LOCK
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
 
@@ -109,10 +112,13 @@ def start(page: Page, pmid: str) -> None:
 
 
 def pick(page: Page, label: str, typed: str) -> None:
-    """With the keyboard alone: type, wait for the list, Enter."""
+    """With the keyboard alone: type, wait for the list, go to the first if it is only a suggestion, Enter."""
     box = page.get_by_label(label, exact=True)
     box.focus()
     page.keyboard.type(typed)
+    expect(box).to_have_attribute("aria-expanded", "true")
+    if not box.get_attribute("aria-activedescendant"):
+        page.keyboard.press("ArrowDown")
     expect(box).to_have_attribute("aria-activedescendant", re.compile("list-0"))
     page.keyboard.press("Enter")
     expect(box).to_have_value("")
@@ -162,7 +168,7 @@ def test_the_charter_tasks(site, browser):
     expect(ana.get_by_role("alert")).to_contain_text("Not saved yet: look at how the names you pasted were matched")
     two = ana.get_by_role("group", name="Signature 2")
     expect(two.get_by_label("Clostridioides difficile")).to_be_checked()
-    expect(two.get_by_text("you wrote “Clostridium difficile”")).to_be_visible()
+    expect(two.get_by_text("You wrote “Clostridium difficile”")).to_be_visible()
     expect(ana.get_by_label("Group 1: the group of interest")).to_have_value("Cases")
     save(ana)
     expect(ana.get_by_role("status").filter(has_text="Saved experiment 1")).to_be_visible()
@@ -191,6 +197,7 @@ def test_the_charter_tasks(site, browser):
     # 5. As a reviewer: find it, spot the wrong direction, send it back saying why
     rita.goto("/curate")
     rita.get_by_role("link", name="An invented paper about asthma, number 90000001").click()
+    expect(rita.locator(".next blockquote")).to_have_text("First one from me")
     expect(rita.get_by_text("Higher in Cases than in Controls").first).to_be_visible()
     rita.get_by_role("button", name="Send back to Ana").click()
     expect(rita.get_by_role("alert")).to_contain_text("Please write a comment")
@@ -251,12 +258,12 @@ def test_pasted_names_that_need_a_choice(site, browser):
     # keeping it is a choice
     page.get_by_role("link", name="Edit experiment 1").click()
     expect(tally).to_contain_text("1 of 5 still needs your choice")
-    odd.get_by_label("Keep the name: it has no NCBI ID").check()
+    odd.get_by_label("Keep the name as written, without an NCBI ID").check()
     save(page)
     expect(shown.get_by_text("No such thing at all (no NCBI ID)")).to_be_visible()
     expect(page.get_by_text("Some taxa have no NCBI ID")).to_be_visible()
     page.get_by_role("link", name="Edit experiment 1").click()
-    expect(odd.get_by_label("Keep the name: it has no NCBI ID")).to_be_checked()
+    expect(odd.get_by_label("Keep the name as written, without an NCBI ID")).to_be_checked()
     expect(tally).to_contain_text("4 of 5 are matched to NCBI’s taxonomy, 1 kept without an ID")
     # the picker tells namesakes apart too
     box = one.get_by_label("Or add one taxon")
@@ -267,15 +274,140 @@ def test_pasted_names_that_need_a_choice(site, browser):
     expect(page.get_by_role("heading", name="Waiting for review")).to_be_visible()
 
 
+def test_what_was_solved_is_not_marked_any_more(site, browser):
+    page = as_person(browser, site, "Ben")
+    start(page, "90000024")
+    page.get_by_role("link", name="Add the first experiment").click()
+    signature(page, 1).get_by_label("Paste a list").fill("Bacillus\nBacilus")
+    signature(page, 1).get_by_role("button", name="Match these names").click()
+    save(page)
+    notice = page.locator(".notice.warn")
+    expect(notice).to_contain_text(re.compile("Saved experiment 1. It is not complete: [0-9]+ to fix before review"))
+    page.get_by_role("link", name="Edit experiment 1").click()
+    one = signature(page, 1)
+    # a link within the page neither reloads it nor asks to leave
+    group1 = page.get_by_label("Group 1: the group of interest")
+    group1.fill("Cases")
+    expect(page.locator(".field:has(#f-group1) .finding")).to_have_count(0)
+    expect(page.locator(".field:has(#f-group0) .finding")).to_have_count(1)
+    one.get_by_role("link", name="Go to the first").click()
+    expect(page.locator("#s1-t1")).to_be_focused()
+    expect(group1).to_have_value("Cases")
+    one.get_by_role("group", name="“Bacillus”").get_by_label("Bacillus genus, Bacillota").check()
+    expect(one.locator(".tally")).to_contain_text("1 still needs your choice. Go to the first")
+    expect(one.locator(".choice.open")).to_have_count(1)
+    expect(one.locator(".taxa .finding").first).to_be_visible()
+    one.get_by_role("link", name="Go to the first").click()
+    expect(page.locator("#s1-t2")).to_be_focused()
+    one.get_by_role("group", name="“Bacilus”").get_by_label("Leave it out").check()
+    expect(one.locator(".tally")).to_have_text("You have chosen for every name.")
+    expect(one.locator(".taxa .finding")).to_have_count(0)
+
+
+@pytest.mark.parametrize("path", ["/curate", "/studies"])
+def test_the_skip_link_moves_the_keyboard(site, browser, path):
+    page = as_person(browser, site, "Ben")
+    page.goto(path)
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("link", name="Skip to content")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("main")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator("main :focus")).to_have_count(1)
+
+
+def test_leaving_while_a_study_is_published(site, database, browser):
+    ana, rita = as_person(browser, site, "Ana"), as_person(browser, site, "Rita")
+    draft(ana, "90000025")
+    ana.get_by_role("button", name="Send to review").click()
+    expect(ana.get_by_role("heading", name="Waiting for review")).to_be_visible()
+    rita.goto("/curate/study/90000025")
+    rita.get_by_label("What Ana should know").fill("Well done")
+    asked = []
+    rita.on("dialog", lambda d: asked.append(d.type))
+    # refused, so there is still something to lose
+    ana.get_by_text("History and comments").click()
+    ana.get_by_label("Add a comment").fill("Wait")
+    ana.get_by_role("button", name="Comment").click()
+    expect(ana.locator(".history")).to_contain_text("Wait")
+    rita.get_by_role("button", name="Approve and publish").click()
+    expect(rita.get_by_role("alert")).to_contain_text("has changed since you opened it")
+    rita.goto("/curate/study/90000025")
+    assert asked == ["beforeunload"]
+    asked.clear()
+    rita.get_by_role("button", name="Bring it back").click()
+    hold, held = threading.Event(), threading.Event()
+
+    async def rebuild_slowly() -> None:
+        conn = await asyncpg.connect(database)
+        async with conn.transaction():
+            await conn.execute(LOCK)
+            held.set()
+            await asyncio.to_thread(hold.wait)
+        await conn.close()
+
+    with ThreadPoolExecutor() as thread:
+        try:
+            running = thread.submit(asyncio.run, rebuild_slowly())
+            assert held.wait(10)
+            rita.get_by_role("button", name="Approve and publish").click()
+            expect(rita.locator("#decide [data-status]")).to_have_text("Publishing. This takes a few seconds…")
+            rita.goto("/curate")
+            expect(rita.get_by_role("link", name="number 90000025")).to_contain_text("Being published")
+        finally:
+            hold.set()
+        running.result()
+    assert asked == []
+    waiting = ana.get_by_role("heading", name="Waiting for review")
+    for _ in range(40):  # it goes on without the page that asked for it
+        ana.reload()
+        if not waiting.is_visible():
+            break
+        time.sleep(0.25)
+    expect(ana.get_by_role("heading", name="Published")).to_be_visible()
+
+
+def test_a_name_can_always_be_kept_as_written(site, browser):
+    page = as_person(browser, site, "Ben")
+    start(page, "90000022")
+    # one with suggestions, one with none, and one that matched under another name
+    add_experiment(page, higher="Faecalibacterium_2\nNo such thing\nClostridium difficile\n853", lower="g__Nitrospira")
+    one = signature(page, 1)
+    one.get_by_role("button", name="Match these names").click()
+    kept = "Keep the name as written, without an NCBI ID"
+    expect(one.get_by_role("group", name="Faecalibacterium_2").get_by_label("Faecalibacterium genus")).to_be_visible()
+    for name in ("Faecalibacterium_2", "No such thing", "Clostridium difficile"):
+        one.get_by_role("group", name=name).get_by_label(kept).check()
+    # and with the picker, which offers it last and never by itself
+    box = one.get_by_label("Or add one taxon")
+    for name in ("Bacillus_9", "Bacillus_10", "Xyzzy"):
+        box.fill(name)
+        option = page.get_by_role("option", name=f"{name} keep it as written, without an NCBI ID")
+        expect(option).to_have_attribute("aria-selected", "false")
+        option.click()
+        expect(one.get_by_role("checkbox", name=name)).to_be_checked()
+    save(page)
+    names = page.locator("#experiment-1 .names").first.locator("li")
+    expect(names).to_have_text([*(f"{n} (no NCBI ID)" for n in ("Faecalibacterium_2", "No such thing", "Clostridium difficile")),
+                                "Faecalibacterium prausnitzii", *(f"{n} (no NCBI ID)" for n in ("Bacillus_9", "Bacillus_10", "Xyzzy"))])
+    expect(page.get_by_role("button", name="Send to review")).to_be_visible()
+
+
 def test_the_term_picker_by_keyboard(site, browser):
     page = as_person(browser, site, "Ben")
     start(page, "90000003")
     page.get_by_role("link", name="Add the first experiment").click()
     box = page.get_by_role("combobox", name="Condition")
     box.focus()
+    # a suggestion is not taken for the answer
+    page.keyboard.type("asthm")
+    option = page.locator(".suggest").get_by_role("option").first
+    expect(option).to_contain_text("asthma")
+    expect(option).to_have_attribute("aria-selected", "false")
+    page.keyboard.press("Enter")
+    expect(box).to_have_value("asthm")
     page.keyboard.type("a")
-    page.keyboard.type("sthma")
-    expect(page.get_by_role("option").first).to_have_attribute("aria-selected", "true")
+    expect(option).to_have_attribute("aria-selected", "true")
     page.keyboard.press("Escape")
     expect(box).to_have_attribute("aria-expanded", "false")
     page.keyboard.press("ArrowDown")  # opens it again
@@ -288,6 +420,15 @@ def test_the_term_picker_by_keyboard(site, browser):
     expect(picked).to_be_focused()
     page.keyboard.press("Space")
     expect(picked).not_to_be_checked()
+    # so too in a list the page has whole, which also says how often BugSigDB uses each
+    test = page.get_by_role("combobox", name="Statistical test")
+    test.fill("lef")
+    expect(option).to_have_text("LEfSe 1 use")
+    page.keyboard.press("Enter")
+    expect(test).to_have_value("lef")
+    test.fill("lefse")
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("checkbox", name="LEfSe")).to_be_checked()
     # half a word and Enter neither picks nor saves
     box.fill("xyzzy")
     page.keyboard.press("Enter")
@@ -527,6 +668,30 @@ def test_saving_again_when_the_answer_got_lost_adds_nothing_twice(site, browser)
     expect(page.locator(".exp")).to_have_count(1)
 
 
+def test_signatures_are_numbered_from_1_when_first_saved(site, browser):
+    page = as_person(browser, site, "Ana")
+    start(page, "90000023")
+    add_experiment(page, higher="", lower="853")
+    signature(page, 1).get_by_label("Where in the paper").fill("")
+    save(page)
+    shown = page.locator("#experiment-1 .sigblock")
+    expect(shown).to_have_count(1)
+    expect(shown).to_contain_text("Signature 1 ▼ Lower in Cases than in Controls")
+    # later, a removed one leaves a gap: the others may have been reviewed under their numbers
+    page.get_by_role("link", name="Edit experiment 1").click()
+    page.get_by_role("button", name="Add another signature").click()
+    signature(page, 2).get_by_label("Higher in Cases than in Controls").check()
+    signature(page, 2).get_by_label("Where in the paper").fill("Table 2")
+    signature(page, 2).get_by_label("Paste a list").fill("1386")
+    save(page)
+    expect(shown).to_have_count(2)
+    page.get_by_role("link", name="Edit experiment 1").click()
+    signature(page, 1).get_by_label("Remove this signature when I save").check()
+    save(page)
+    expect(shown).to_have_count(1)
+    expect(shown).to_contain_text("Signature 2")
+
+
 def test_lost_typing_comes_back_on_its_own_paper(site, browser):
     page = as_person(browser, site, "Ana")
     title = page.get_by_label("Title")
@@ -562,8 +727,12 @@ def test_enter_never_picks_what_the_text_before_offered(site, browser):
     for route in held:
         route.continue_()
     expect(options.first).to_contain_text("Nitrospira")
+    # a genus, and the old name of a class: nothing is taken until one is chosen
     page.keyboard.press("Enter")
-    expect(one.get_by_role("checkbox", name="Nitrospiria class")).to_be_checked()
+    expect(options.first).to_be_visible()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    expect(one.get_by_role("checkbox", name=re.compile("^Nitrospir"))).to_be_checked()
 
 
 def test_a_signature_to_remove_stays_until_the_save(site, browser):

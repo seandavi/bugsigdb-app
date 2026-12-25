@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, taxa_chips, condition_chips, sandbox_note %}
+{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, n_taxa, without_id, taxa_chips, condition_chips, sandbox_note %}
 {% set st = e.study %}
 {% block title %}{% if e.origin == 'sandbox' %}Sandbox: {% endif %}{{ e.group1 or 'Group 1' }} vs {{ e.group0 or 'Group 0' }} · {{ (st.title or st.name)|striptags }}{% endblock %}
 {% block main %}
@@ -12,7 +12,7 @@
         <li aria-current="page">{{ e.name }}</li>
       </ol></nav>
       {{ sandbox_note(e) }}
-      <p class="kicker">Experiment {{ e.experiment_id }}{% if e.host_species %} · <i>{{ e.host_species }}</i>{% endif %}{% if e.body_site %} · {{ e.body_site }}{% endif %}</p>
+      <p class="kicker">Experiment {{ e.experiment_id }}{% if e.host_species %} · <i>{{ e.host_species }}</i>{% endif %}{% if e.body_site %} · {{ e.body_site|commas }}{% endif %}</p>
       <h1 class="doc-title cmp-title">
         <span>{{ e.group1 or 'Group 1' }}{% if e.n1 %} <small>n={{ e.n1 }}</small>{% endif %}</span>
         <span class="vs">vs</span>
@@ -40,8 +40,8 @@
         <div class="panel-head"><h2>{{ dirbadge(dirn) }} {{ label }}</h2></div>
         {% for g in e.signatures if g.direction == dirn %}
         <div class="sigblock">
-          <p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a> <small>{{ g.taxa|length }} taxa{% if g.source %} · {{ g.source }}{% endif %}</small></p>
-          {{ taxa_chips(g.taxa, 40) }}
+          <p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a> <small>{{ n_taxa(g) }}{{ without_id(g) }}{% if g.source %} · {{ g.source }}{% endif %}</small></p>
+          {{ taxa_chips(g, 40) }}
         </div>
         {% else %}<p class="muted">No signature.</p>{% endfor %}
       </div>
@@ -51,7 +51,7 @@
     {% if other %}
     <section class="panel">
       <div class="panel-head"><h2>Direction not recorded</h2></div>
-      {% for g in other %}<div class="sigblock"><p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a></p>{{ taxa_chips(g.taxa, 40) }}</div>{% endfor %}
+      {% for g in other %}<div class="sigblock"><p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a> <small>{{ n_taxa(g) }}{{ without_id(g) }}</small></p>{{ taxa_chips(g, 40) }}</div>{% endfor %}
     </section>
     {% endif %}
 
@@ -59,9 +59,9 @@
       <section class="panel">
         <div class="panel-head"><h2>Methods</h2></div>
         <dl class="facts">
-          {% for label, v in [('Location', e.location), ('Sequencing', e.sequencing_type), ('16S region', e.region_16s), ('Platform', e.platform),
+          {% for label, v in [('Location', e.location), ('Sequencing', e.sequencing_type), ('16S region', shown('region_16s', e.region_16s)), ('Platform', e.platform),
                               ('Transformation', e.transformation), ('Statistical test', e.test), ('Significance', e.threshold),
-                              ('MHT correction', e.mht), ('LDA score above', e.lda), ('Antibiotics exclusion', e.antibiotics_exclusion),
+                              ('Corrected for multiple testing', shown('mht', e.mht)), ('LDA score above', e.lda), ('Antibiotics exclusion', e.antibiotics_exclusion),
                               ('Matched on', e.matched_on), ('Confounders controlled', e.confounders), ('Body site ontology', e.uberon_id)] if v %}
           <div><dt>{{ label }}</dt><dd>{{ v|commas }}</dd></div>
           {% endfor %}

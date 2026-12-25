@@ -16,6 +16,7 @@ import httpx
 import pytest
 from test_curation import (  # noqa: F401 (connect, db and pool are fixtures)
     ANA,
+    FAECALI,
     LINEAGE,
     RITA,
     TRAITS,
@@ -111,6 +112,74 @@ async def test_study_experiment_and_signature_pages(db, client):  # noqa: F811
     theirs = await page(client, "/study/101/experiment/1/signature/1")
     assert "Faecalibacterium genus 3 2 from sandbox" in theirs and "ranked by how many signatures" in theirs
     assert "Paper 100, corrected Sandbox, not BugSigDB" in theirs and "New paper Sandbox, not BugSigDB" in theirs
+
+
+async def test_which_way_a_direction_points(db, client):  # noqa: F811
+    """The dump's 'Abundance in Group 1' is about group 1, the cases, compared with group 0, the reference."""
+    await load(db, upstream("100"))  # increased, cases against controls
+    study = await page(client, "/study/100")
+    assert "▲ means higher in Cases than in Controls, and ▼ means lower" in study and "second group" not in study
+    assert "Cases vs Controls" in study
+    assert "▲ Increased in Cases" in await page(client, "/study/100/experiment/1")
+    assert "▲ increased in Cases vs Controls" in await page(client, "/study/100/experiment/1/signature/1")
+    said = "(the cases) differs from"
+    for told in (app_module.mcp.instructions, (await client.get("/api/openapi.json")).json()["info"]["description"]):
+        assert said in told and "increased means more in group1" in told
+
+
+async def test_names_without_an_id_are_shown_and_counted(db, client):  # noqa: F811
+    ids, names = f"{FAECALI[0]};;", f"{FAECALI[1]},Invented_9,"  # the dump also has some with neither ID nor name
+    await load(db, upstream("100", NCBI_Taxonomy_IDs=ids, MetaPhlAn_taxon_names=names), upstream("101"))
+    assert "▲ 3 taxa, 2 with no NCBI ID" in await page(client, "/study/100")
+    experiment = await page(client, "/study/100/experiment/1")
+    assert "3 taxa, 2 with no NCBI ID" in experiment
+    assert "Faecalibacterium Name not given no NCBI ID Invented_9 no NCBI ID" in experiment
+    signature = await client.get("/study/100/experiment/1/signature/1")
+    assert "3 taxa ▲ increased in Cases" in text(signature.text) and "1/1: 3 taxa increased in Cases" in signature.text
+    assert "2 of the 3 taxa have no NCBI ID" in text(signature.text) and "<li><span>Invented_9</span> <span" in signature.text
+    for path in ("", "/experiments/1", "/experiments/1/signatures/1"):
+        x = (await client.get(f"/api/studies/100{path}")).json()
+        x = x["experiments"][0] if "experiments" in x and not path else x
+        x = x["signatures"][0] if "signatures" in x else x
+        assert ([t["tax_id"] for t in x["taxa"]], x["names_without_id"], x["n_without_id"]) == (
+            [216851], [None, "Invented_9"], 2), path
+    assert (await app_module.get_signature("100", 1, 1))["n_without_id"] == 2
+    assert "names_without_id" in app_module.mcp.instructions
+    for path in ("/study/101", "/study/101/experiment/1", "/study/101/experiment/1/signature/1"):
+        assert "no NCBI ID" not in await page(client, path)
+    assert (await client.get("/taxon/216851")).status_code == 200
+
+
+async def test_a_taxon_listed_twice_says_so_and_counts_once(db, client):  # noqa: F811
+    await load(db, upstream("100", NCBI_Taxonomy_IDs=f"{FAECALI[0]};{FAECALI[0]}",
+                            MetaPhlAn_taxon_names=f"{FAECALI[1]},{FAECALI[1]}"), upstream("101"))
+    assert "1 taxon · Table 1 Faecalibacterium listed twice" in await page(client, "/study/100/experiment/1")
+    assert "Faecalibacterium genus listed twice 2" in await page(client, "/study/100/experiment/1/signature/1")
+    for study_id, n in (("100", 2), ("101", 1)):
+        [taxon] = (await app_module.get_signature(study_id, 1, 1))["taxa"]
+        assert taxon["n_listed"] == n
+    assert (await client.get("/api/taxa/216851")).json()["n_signatures"] == 2
+    assert "listed" not in await page(client, "/study/101/experiment/1")
+
+
+async def test_pages_show_words_not_codes(db, client):  # noqa: F811
+    await load(db, upstream("100", MHT_correction="FALSE", Study_design="case-control,prospective cohort",
+                            Body_site="Feces,Saliva", UBERON_ID="UBERON:1,UBERON:2", Statistical_test="LEfSe,T-Test")
+               | {"16S variable region": "34"})
+    study = await page(client, "/study/100")
+    assert "case-control, prospective cohort" in study and "Feces, Saliva" in study and "1 · 1 signature Each" in study
+    experiment = await page(client, "/study/100/experiment/1")
+    assert "16S region V3-V4" in experiment and "Corrected for multiple testing No" in experiment
+    assert "Feces, Saliva · LEfSe, T-Test" in await page(client, "/study/100/experiment/1/signature/1")
+    assert "1 signature · 1 study" in await page(client, "/")
+
+
+async def test_the_export_is_linked_and_says_what_is_in_it(db, client):  # noqa: F811
+    await load(db, upstream("100"))
+    link = f'<a href="{EXPORT}" rel="nofollow">Download all signatures as CSV</a>'
+    assert (await client.get("/studies")).text.count(link) == 2 and link in (await client.get("/")).text  # and the footer
+    await publish(db)
+    assert "full export, and those of the sandbox studies, which the first line of the file names" in await page(client, "/studies")
 
 
 async def test_taxon_and_condition_pages_say_how_many(db, client):  # noqa: F811

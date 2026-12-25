@@ -22,7 +22,7 @@
     <span class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</span>
     {{ rank(t.rank) }}
   </div>
-  <div class="tcard-meta">{{ t.n_signatures|num }} signatures · {{ t.n_studies|num }} studies{{ sandbox_count(t.n_sandbox_signatures, 'signature') }}</div>
+  <div class="tcard-meta">{{ t.n_signatures|num }} signature{{ '' if t.n_signatures == 1 else 's' }} · {{ t.n_studies|num }} stud{{ 'y' if t.n_studies == 1 else 'ies' }}{{ sandbox_count(t.n_sandbox_signatures, 'signature') }}</div>
   {{ split(t.n_increased, t.n_decreased, label=false) }}
 </a>
 {%- endmacro %}
@@ -37,10 +37,25 @@
 {%- else %}<span class="dirb na">{{ '?' if not long else 'direction not recorded' }}</span>{% endif -%}
 {%- endmacro %}
 
-{% macro taxa_chips(taxa, max=24) -%}
+{# how many taxa a signature lists, and how many of them only its own pages can show #}
+{% macro n_taxa(g) -%}
+{% set n = g.taxa|length + g.n_without_id %}{{ n }} tax{{ 'on' if n == 1 else 'a' }}
+{%- endmacro %}
+
+{% macro without_id(g) -%}
+{% if g.n_without_id %}, <span class="noid">{{ g.n_without_id }} with no NCBI ID</span>{% endif %}
+{%- endmacro %}
+
+{% macro again(x) -%}
+{% if x.n_listed > 1 %} <span class="noid">listed {{ 'twice' if x.n_listed == 2 else x.n_listed ~ ' times' }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro taxa_chips(g, max=24) -%}
+{% set more = g.taxa|length - max %}
 <ul class="chips chips-sm">
-  {% for x in taxa[:max] %}<li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a></li>{% endfor %}
-  {% if taxa|length > max %}<li class="more">+{{ taxa|length - max }} more</li>{% endif %}
+  {% for x in g.taxa[:max] %}<li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span>{{ again(x) }}</a></li>{% endfor %}
+  {% if more > 0 %}<li class="more">+{{ more }} more</li>{% endif %}
+  {% for name in g.names_without_id %}<li class="plain">{{ name or 'Name not given' }} <span class="noid">no NCBI ID</span></li>{% endfor %}
 </ul>
 {%- endmacro %}
 

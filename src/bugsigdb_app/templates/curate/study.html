@@ -47,7 +47,8 @@
 </header>
 <div class="wrap card-body curate">
   {% call refused(refusal) %}{% if errors %}<p>They are listed below.</p>{% else %}<p>Look at the study as it is now, then decide again. What you wrote is still in the box.</p>{% endif %}{% endcall %}
-  {% if saved is not none and not refusal %}<div class="notice good" role="status" tabindex="-1" data-focus><p><b>Saved{% if saved %} experiment {{ saved }}{% endif %}{% if merged %}, together with what another tab had saved{% endif %}.</b> You can leave now and finish later: it is on the <a href="/curate">curation home page</a>.</p></div>{% endif %}
+  {% set left = grouped(errors, 'experiments/' ~ saved ~ '/').values()|sum(start=[])|length %}
+  {% if saved is not none and not refusal %}<div class="notice {{ 'warn' if left else 'good' }}" role="status" tabindex="-1" data-focus><p><b>Saved{% if saved %} experiment {{ saved }}{% endif %}{% if merged %}, together with what another tab had saved{% endif %}.{% if left %} It is not complete: {{ left }} to fix before review, listed below.{% endif %}</b> You can leave now and finish later: it is on the <a href="/curate">curation home page</a>.</p></div>{% endif %}
 
   {% if study.overtaken %}
   <div class="notice warn"><p><b>BugSigDB has this study now, or changed it, after this work started.</b>
@@ -94,6 +95,8 @@
   {% elif study.state == 'submitted' %}
   <section class="panel next"><h2>Waiting for review</h2>
     <p>{% if can_review %}Compare it with the paper, <b>the direction of each signature first</b>. Then <a href="#decide">decide at the bottom of this page</a>.{% elif study.curator == who.name %}Someone else has to review it. It can’t be changed until then.{% else %}A reviewer has to look at it. You can read it and comment.{% endif %}</p>
+    {% set sent = study.events|selectattr('to_state', 'equalto', 'submitted')|rejectattr('from_state', 'equalto', 'submitted')|list|last %}
+    {% if sent.comment %}<p><b>{{ sent.actor }} wrote:</b></p><blockquote>{{ sent.comment }}</blockquote>{% endif %}
     {% if can_review and findings %}<details class="problems"{{ ' open' if findings|length < 11 }}><summary>The automatic checks found {{ findings|length }} to look at</summary><ul>{% for f in findings %}{{ problem(f) }}{% endfor %}</ul></details>{% endif %}
   </section>
   {% else %}
@@ -136,7 +139,7 @@
     {% if before %}
     <p>The study goes back to what was published here on {{ before.at|when }}{{ ', which BugSigDB’s version has replaced for readers' if study.overtaken or not study.published_version }}. The changes in this draft{{ ', listed above,' if changed }} will not be published. The history of the study keeps them, but you can’t go on with them.</p>
     {% else %}
-    <p>You lose everything in it: {{ record.experiments|length }} experiment{{ 's' if record.experiments|length != 1 }} with {{ record.experiments|map(attribute='signatures')|sum(start=[])|length }} signatures, all {{ study.latest_version }} saved version{{ 's' if study.latest_version != 1 }}{{ ', and the comments' if study.events }}. <b>This can’t be undone.</b>{% if study.upstream_version %} BugSigDB’s own study stays as it is.{% endif %}</p>
+    <p>You lose everything in it: {{ record.experiments|length }} experiment{{ 's' if record.experiments|length != 1 }} with {{ record.experiments|map(attribute='signatures')|sum(start=[])|length }} signature{{ 's' if record.experiments|map(attribute='signatures')|sum(start=[])|length != 1 }}, all {{ study.latest_version }} saved version{{ 's' if study.latest_version != 1 }}{{ ', and the comments' if study.events }}. <b>This can’t be undone.</b>{% if study.upstream_version %} BugSigDB’s own study stays as it is.{% endif %}</p>
     {% endif %}
     <form method="post" action="{{ here }}" id="discard">
       {{ same_person(who) }}<input type="hidden" name="last_event" value="{{ study.last_event or '' }}"><input type="hidden" name="version" value="{{ version_token(study.versions[-1]) }}">

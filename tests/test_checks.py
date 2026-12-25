@@ -80,7 +80,13 @@ def test_structure_and_taxa():
     assert [(f.level, f.path) for f in check(record)] == [
         ("warning", "experiments/1/signatures/1/taxa"), ("warning", "experiments/1/signatures/1/taxa"),
         ("warning", "experiments/1/signatures/5/taxa"), ("error", "experiments/1/signatures/5/taxa"),
-        ("warning", "experiments/1/signatures")]
+        ("warning", "experiments/1/signatures"), ("warning", "experiments/1/signatures")]
+    assert [f.message for f in check(record, lineage={853: ("2|853", "d__Bacteria|s__Some species")}) if f.level == "warning"] == [
+        "Some taxa have no NCBI ID.", "Listed more than once: Some species. Readers see it once, with a note.",
+        "Some taxa have no NCBI ID.",
+        "Both increased and decreased in this experiment: Some species (signatures 1 and 4).",
+        "Signatures 4 and 5 have the same source (Table 1) and the same direction (decreased). Is that right?"]
+    assert "NCBI taxon 853 (signatures 1 and 4)" in check(record)[-2].message
     record["experiments"][0]["signatures"] = []
     assert [(f.level, f.path) for f in check(record)] == [("warning", "experiments/1/signatures")]
     assert [(f.level, f.path) for f in check(record | {"experiments": []})] == [("error", "experiments")]

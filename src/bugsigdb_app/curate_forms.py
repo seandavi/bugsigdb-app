@@ -7,6 +7,7 @@ what was saved in another tab since the form was opened.
 """
 
 import re
+import textwrap
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -151,10 +152,16 @@ async def read_fields(db: Any, fields: list[Field], old: dict[str, str | None], 
 async def _term(db: Any, kind: str, text: str) -> tuple[str, str] | dict[str, Any]:
     """The (ID, label) that `text` names, or a question to the curator."""
     hits = await vocab.search_terms(db, SEARCHED[kind], text, 6)
-    if hits and not hits[0]["obsolete"] and (text.upper().replace("_", ":") == hits[0]["id"].upper()
-                                             or vocab.norm(hits[0]["matched"] or hits[0]["label"]) == vocab.norm(text)):
-        return hits[0]["id"], hits[0]["label"]
+    called = [h for h in hits if not h["obsolete"] and _is_called(h, text)]
+    if len(called) == 1:  # of several with this name, only the curator can say which
+        return called[0]["id"], called[0]["label"]
     return {"text": text, "options": await options(db, kind, text)}
+
+
+def _is_called(term: dict[str, Any], text: str) -> bool:
+    """Whether `text` is the term's ID, or its whole label or synonym: anything less is only a suggestion."""
+    return (text.strip().upper().replace("_", ":") == term["id"].upper()
+            or vocab.norm(term["matched"] or term["label"]) == vocab.norm(text))
 
 
 async def _read_terms(db: Any, f: Field, old: dict, out: dict, chosen: list[str], text: str, typed: Typed) -> None:
@@ -181,14 +188,17 @@ async def _read_terms(db: Any, f: Field, old: dict, out: dict, chosen: list[str]
 
 
 async def options(db: Any, kind: str, text: str) -> list[dict[str, Any]]:
-    """What the picker offers for `text`: the value to post, and how to show it."""
+    """What the picker offers for `text`: the value to post, how to show it, and whether that is what `text` says."""
     if kind == "taxon":
+        [m] = await vocab.match_taxa(db, [text])
+        sure = m["candidates"][0]["tax_id"] if m["status"] in ("exact", "synonym") and len(m["candidates"]) == 1 else None
         return [{"value": f"{t['tax_id']}|", "label": t["name"], "matched": t["matched"], "note": t["rank"],
-                 "apart": t["apart"], "n": t["n_used"]}
+                 "apart": t["apart"], "n": t["n_used"],
+                 "exact": t["tax_id"] == sure}
                 for t in tell_apart(await vocab.search_taxa(db, text, 8))]
     out: dict[str, dict[str, Any]] = {}
     for t in await vocab.search_terms(db, kind, text, 8):
-        matched = t["matched"]
+        matched, exact = t["matched"], not t["obsolete"] and _is_called(t, text)
         if t["obsolete"] and t["replaced_by"]:  # offer what the ontology says to use now
             now = await vocab.search_terms(db, kind, t["replaced_by"], 1)
             if not now or now[0]["id"] != t["replaced_by"]:
@@ -197,9 +207,12 @@ async def options(db: Any, kind: str, text: str) -> list[dict[str, Any]]:
         elif t["obsolete"] and not t["n_used"]:
             continue
         value = t["label"] if kind == "host_species" else f"{t['id']}|{t['label']}"
-        out.setdefault(value, {"value": value, "label": t["label"], "matched": matched, "n": t["n_used"],
-                               "note": t["id"] + (" (retired)" if t["obsolete"] else "")})
-    return list(out.values())
+        out.setdefault(value, {"value": value, "label": t["label"], "matched": matched, "n": t["n_used"], "exact": exact,
+                               "note": t["id"] + (" (retired)" if t["obsolete"] else ""), "definition": t["definition"]})
+    same = Counter(vocab.norm(o["label"]) for o in out.values())
+    alone = sum(o["exact"] for o in out.values()) == 1
+    return [o | {"exact": o["exact"] and alone, "definition": textwrap.shorten(o["definition"], 120, placeholder="…")
+                 if o["definition"] and same[vocab.norm(o["label"])] > 1 else None} for o in out.values()]
 
 
 def tell_apart(taxa: list[dict[str, Any]]) -> list[dict[str, Any]]:

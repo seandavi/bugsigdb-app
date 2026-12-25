@@ -37,7 +37,7 @@
         <span>Body sites (experiments)</span>
         <ul class="hbars">
           {% for b in c.body_sites[:5] %}
-          <li><span class="hbar-label">{{ b.body_site }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_experiments %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_experiments) }}</span>{% endif %}</li>
+          <li><span class="hbar-label">{{ b.body_site|commas }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_experiments %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_experiments) }}</span>{% endif %}</li>
           {% endfor %}
         </ul>
       </div>
@@ -51,7 +51,7 @@
         <div class="filters">{{ filterbox("Filter taxa…", "tf-taxa") }}</div>
       </div>
       <p class="hint">Taxa named in at least two signatures for this condition, most-reported first; bars split those
-        signatures by direction. Counts use taxa as curated (a genus row counts signatures that name the genus, not its species).
+        signatures by direction in the case group. Counts use taxa as curated (a genus row counts signatures that name the genus, not its species).
         {% if c.n_taxa > c.taxa|length %}Top {{ c.taxa|length }} of {{ c.n_taxa|num }}.{% endif %}</p>
       <div class="table-wrap">
         <table class="sigs ctaxa">

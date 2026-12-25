@@ -6,12 +6,13 @@ const ITALIC = ["genus", "species", "strain"];
 const body = (form) => new URLSearchParams(new FormData(form));
 
 // --- pick terms as you type ---
-// Down and Up move, Enter takes the marked one, Escape closes. Picked ones are ticked boxes above the input.
+// Down and Up move, Enter takes the marked one, Escape closes. Picked ones are ticked boxes above the input. Only a
+// label or synonym that is just what was typed is marked from the start: the others are suggestions.
 function picker(root) {
   const input = root.querySelector(".combo input");
   const picked = root.querySelector(".picked");
   const kind = root.dataset.kind;
-  const known = input.list && [...input.list.options].map((o) => ({ value: o.value, label: o.value }));
+  const known = input.list && [...input.list.options].map((o) => ({ value: o.value, label: o.value, n: Number(o.dataset.n) }));
   input.removeAttribute("list");
   const list = el("ul", "suggest");
   list.id = input.id + "-list";
@@ -34,7 +35,8 @@ function picker(root) {
   const take = (o) => {
     if (input.disabled) return;
     if ("single" in root.dataset) picked.replaceChildren();
-    const same = [...picked.querySelectorAll("input")].find((x) => x.value.split("|")[0] === o.value.split("|")[0] && !x.value.startsWith("|"));
+    const id = (v) => v.startsWith("keep|") ? v : v.split("|")[0];
+    const same = [...picked.querySelectorAll("input")].find((x) => id(x.value) === id(o.value) && !x.value.startsWith("|"));
     if (same) same.checked = true;
     else {
       const box = el("input");
@@ -51,6 +53,9 @@ function picker(root) {
     said.textContent = (same ? "Already there: " : "Added: ") + o.label;
   };
   const show = (found, q) => {
+    const none = !found.length;
+    // what separates taxa can't be in the name of one
+    if (kind === "taxon" && q && !/^[0-9]+$|[,;|]/.test(q)) found = [...found, { value: `keep|${q}`, label: q, note: "keep it as written, without an NCBI ID" }];
     options = found;
     list.replaceChildren(...found.map((o, i) => {
       const li = el("li");
@@ -59,22 +64,24 @@ function picker(root) {
       const name = el("span", "lbl");
       name.append(el("span", ITALIC.includes(o.note) ? "it" : "", o.label));
       if (o.matched) name.append(el("small", "", " also called " + o.matched));
+      if (o.definition) name.append(el("small", "what", o.definition));
       li.append(name, " ", el("span", "n", [o.note, o.apart, o.n ? `${o.n.toLocaleString()} use${o.n === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")));
       li.addEventListener("mousedown", (e) => { e.preventDefault(); take(o); });
       return li;
     }));
     list.hidden = !found.length;
     input.setAttribute("aria-expanded", String(!!found.length));
-    problem.textContent = found.length || !q ? "" : `Nothing found for “${q}”. Try fewer letters or another name.`;
+    problem.textContent = !none || !q ? "" : `Nothing found for “${q}”. Try fewer letters or another name.`;
     said.textContent = found.length ? `${found.length} to choose from` : "";
-    mark(found.length && q ? 0 : -1);
+    mark(q ? found.findIndex((o) => o.exact) : -1);
   };
   const search = async () => {
     clearTimeout(timer);
     const q = input.value.trim(), mine = ++seq;
     if (known) {
-      const low = q.toLowerCase(), hits = known.filter((o) => o.label.toLowerCase().includes(low));
-      hits.sort((a, b) => b.label.toLowerCase().startsWith(low) - a.label.toLowerCase().startsWith(low));
+      const low = q.toLowerCase(), hits = known.filter((o) => o.label.toLowerCase().includes(low))
+        .map((o) => ({ ...o, exact: o.label.toLowerCase() === low }));
+      hits.sort((a, b) => b.exact - a.exact || b.label.toLowerCase().startsWith(low) - a.label.toLowerCase().startsWith(low));
       if (q && !known.some((o) => o.label.toLowerCase() === low)) hits.splice(20, Infinity, { value: q, label: q, note: "not in BugSigDB’s list: add it anyway" });
       return show(hits.slice(0, 21), q);
     }
@@ -148,11 +155,27 @@ function keep(form) {
     if (e.target.type === "hidden") return;
     dirty = true;
     say(form, "Not saved yet");
+    outdated(form, e.target.closest(".field"));
     clearTimeout(timer);
     timer = setTimeout(save, 400);
   };
   form.addEventListener("input", changed);
   form.addEventListener("change", changed);
+}
+// What the checks said about a field is about what it had before; saving checks it again.
+function outdated(form, field) {
+  if (!field) return;
+  for (const c of field.querySelectorAll(".choice")) c.classList.toggle("open", !!c.querySelector('[value^="|"]:checked'));  // "Decide later"
+  const open = field.querySelectorAll(".choice.open"), tally = field.querySelector(".tally.open");
+  if (tally && open.length) {
+    tally.querySelector("b").textContent = `${open.length} still need${open.length === 1 ? "s" : ""} your choice.`;
+    tally.querySelector("a").hash = open[0].id;
+  } else if (tally) { tally.textContent = "You have chosen for every name."; tally.classList.remove("open"); }
+  if (open.length || !field.querySelector(".finding")) return;
+  field.querySelectorAll(".finding").forEach((f) => f.remove());
+  field.classList.remove("has-error");
+  const all = form.querySelector("[data-found]");
+  if (all) all.textContent = "What you change is checked again when you save.";
 }
 addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 
@@ -164,6 +187,9 @@ async function send(form, data, busy = "Working…") {
   if (form.dataset.sending) return;
   const restoring = data.get("do") === "restore";  // what is typed is in the backup, not yet in the form
   if (dirty && !restoring && "keep" in form.dataset) backup(form);
+  // a comment is all this form has: while it is on its way there is nothing to stay for, and the copy above has it
+  const typed = dirty;
+  if (form.dataset.keep === "text") dirty = false;
   const key = backupKey(form), focused = document.activeElement, locked = [...form.elements].filter((x) => !x.disabled);
   form.dataset.sending = "1";
   form.setAttribute("aria-busy", "true");
@@ -178,6 +204,7 @@ async function send(form, data, busy = "Working…") {
     return say(form, stop.signal.aborted ? "No answer after a minute. What you typed is still here: try again."
       : "No connection. Nothing you typed is lost: try again when you are back online.");
   } finally {
+    dirty = typed;
     clearTimeout(timer);
     delete form.dataset.sending;
     form.removeAttribute("aria-busy");
@@ -197,12 +224,15 @@ async function send(form, data, busy = "Working…") {
   if (restoring) dirty = true;
   document.title = page.title;
   document.querySelector("main").replaceWith(page.querySelector("main"));
-  if (done) history.pushState(null, "", res.url);
+  if (done) { history.pushState(null, "", res.url); here = address(); }
   start();
   const first = document.querySelector("main [data-focus]");
   if (first) { first.focus({ preventScroll: true }); first.scrollIntoView({ block: "center" }); } else scrollTo(0, 0);
 }
-addEventListener("popstate", () => location.reload());
+// a link to a place on this page (`#...`) comes here too, and must leave the form alone
+const address = () => location.pathname + location.search;
+let here = address();
+addEventListener("popstate", () => { if (address() !== here) location.reload(); });
 
 document.addEventListener("submit", (e) => {
   const form = e.target, button = e.submitter;

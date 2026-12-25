@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import asyncpg
 import pytest
 
-from bugsigdb_app import load, records, vocab
+from bugsigdb_app import curate_forms, load, records, vocab
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
 pytest.importorskip("metacurator", reason="needs the vocab dependency group")
@@ -83,7 +83,11 @@ ONTOLOGIES = {
             ("ORDO:733", "rdfs:label", "familial polyposis"), ("PR:1", "rdfs:label", "asthmin protein")],
     "mondo": [("MONDO:0005180", "rdfs:label", "Parkinson disease")],
     "uberon": [("UBERON:0001988", "rdfs:label", "feces"), ("UBERON:0001988", "oio:hasExactSynonym", "stool"),
-               ("UBERON:0000167", "rdfs:label", "oral cavity"), ("GO:1", "rdfs:label", "feces process")],
+               ("UBERON:0000167", "rdfs:label", "oral cavity"), ("GO:1", "rdfs:label", "feces process"),
+               ("UBERON:0001836", "rdfs:label", "saliva"),
+               ("UBERON:0001836", "IAO:0000115", "A fluid made by glands of the mouth [Someone:1]."),
+               ("UBERON:0008310", "rdfs:label", "Saliva"),
+               ("UBERON:0008310", "IAO:0000115", "A gland\n[of a kind] near the nose, " + "described at length, " * 9)],
 }
 
 BSDB = """
@@ -199,7 +203,7 @@ async def ids(db, kind, q):
 
 async def test_search_terms(db):
     asthma = {"id": "EFO:0000001", "label": "Asthma", "matched": None, "n_used": 2, "obsolete": False,
-              "replaced_by": None}
+              "replaced_by": None, "definition": None}
     assert (await vocab.search_terms(db, "condition", "asthma"))[0] == asthma
     assert (await vocab.search_terms(db, "condition", "efo_0000001")) == [asthma]
     assert (await vocab.search_terms(db, "condition", "bronchial"))[0]["matched"] == "bronchial asthma"
@@ -216,6 +220,42 @@ async def test_search_terms(db):
     assert await ids(db, "condition", "") == []
     with pytest.raises(ValueError):
         await vocab.search_terms(db, "taxon", "x")
+
+
+async def test_entries_that_read_the_same_are_told_apart(db):
+    mouth, nose = sorted(await curate_forms.options(db, "body_site", "saliva"), key=lambda o: o["note"])
+    assert (mouth["note"], mouth["definition"]) == ("UBERON:0001836", "A fluid made by glands of the mouth")
+    assert nose["definition"].startswith("A gland [of a kind] near the nose, described")
+    assert len(nose["definition"]) <= 120 and nose["definition"].endswith("…")
+    [oral] = await curate_forms.options(db, "body_site", "oral cavity")
+    assert oral["definition"] is None
+
+
+async def test_nothing_is_picked_for_the_curator_unless_it_is_the_only_match(db):
+    # two terms are called saliva
+    assert not any(o["exact"] for o in await curate_forms.options(db, "body_site", "saliva"))
+    assert "options" in await curate_forms._term(db, "body_site", "saliva")
+    assert await curate_forms._term(db, "body_site", "stool") == ("UBERON:0001988", "Feces")
+    # a scientific name wins, but not when it is also another microbe's name
+    marked = {name: [o["value"] for o in await curate_forms.options(db, "taxon", name) if o["exact"]]
+              for name in ("Faecalibacterium", "Nitrospira")}
+    assert marked == {"Faecalibacterium": ["216851|"], "Nitrospira": []}
+
+
+async def test_only_a_whole_name_or_id_is_what_was_typed(db):
+    async def exact(kind, text):
+        return [o["label"] for o in await curate_forms.options(db, kind, text) if o["exact"]]
+
+    for text in "Asthma", "asthma ", "bronchial asthma", "efo_0000001":
+        assert await exact("condition", text) == ["Asthma"], text
+    for text in "asthm", "bronchial", "asthmma", "wheeze":  # the last is retired
+        assert await exact("condition", text) == [] != await curate_forms.options(db, "condition", text), text
+    for text in "Firmicutes", "1239", "p__Firmicutes", "NCBITaxon:1239":
+        assert await exact("taxon", text) == ["Bacillota"], text
+    assert await exact("taxon", "999") == ["Faecalibacterium prausnitzii"]
+    assert await exact("taxon", "Bacillus") == []  # a bacterium and an insect
+    for text in "Faecalibacterium_2", "Bacilus":
+        assert await exact("taxon", text) == [], text
 
 
 async def test_search_host_species(db):
@@ -331,11 +371,11 @@ async def test_lineage_writes_what_the_dump_does(db):
 
 
 async def test_allowed_most_used_first(db):
-    assert (await vocab.allowed(db, "test"))[:2] == ["LEfSe", "T-Test"]
-    assert (await vocab.allowed(db, "design"))[:2] == ["case-control", "meta-analysis"]
-    assert await vocab.allowed(db, "location") == ["China", "Korea, Republic of"]
-    assert await vocab.allowed(db, "matched_on") == ["age", "sex"]
-    assert await vocab.allowed(db, "confounders") == ["sex", "age"]
+    assert list(await vocab.allowed(db, "test"))[:2] == ["LEfSe", "T-Test"]
+    assert list(await vocab.allowed(db, "design"))[:2] == ["case-control", "meta-analysis"]
+    assert await vocab.allowed(db, "location") == {"China": 2, "Korea, Republic of": 1}
+    assert list(await vocab.allowed(db, "matched_on")) == ["age", "sex"]
+    assert list(await vocab.allowed(db, "confounders")) == ["sex", "age"]
     assert "RNA-Seq" in await vocab.allowed(db, "sequencing_type")  # used, though the schema lacks it
     assert set(await vocab.allowed(db, "shannon")) == {"increased", "decreased", "unchanged"}
     assert "Retracted paper" in await vocab.allowed(db, "quality_control")

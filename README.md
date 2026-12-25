@@ -73,6 +73,8 @@ Some things to keep in mind:
   are mostly absent, so "increased in 40, decreased in 5" is not a meta-analysis.
 - Taxon cards roll up descendants (a genus card includes its species' signatures). Condition pages
   count taxa as curated, without roll-up.
+- Some reported names have no NCBI ID. Signature, experiment and study pages show and count them, marked; taxon and
+  condition pages can't.
 - Only taxa named in at least one signature, and their ancestors, have pages. Names follow current
   NCBI taxonomy (*Segatella copri*, not *Prevotella copri*).
 
@@ -108,7 +110,7 @@ just test    # once before: uv run playwright install chromium
 ```
 
 **Curation pages** (a sandbox, see [the charter](docs/charter.md)) are at `/curate` when the app runs with
-`CURATION=1`, as `just dev` does. They need `just vocab`. There is no sign-in: whoever opens them picks one of four
+`CURATION=1`, as `just dev` does. They need `just vocab`, again after an update that changes `vocab_load.py`. There is no sign-in: whoever opens them picks one of four
 made-up people and can publish, so keep them off the public site.
 
 The public deployment runs from [`deploy/onclappc02/`](deploy/onclappc02/) (Docker Compose behind

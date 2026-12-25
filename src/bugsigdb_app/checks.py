@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from bugsigdb_app.load import na, parse_conditions
-from bugsigdb_app.records import without_na
+from bugsigdb_app.records import Lineages, without_na
 
 ALPHA_DIVERSITY = ("pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness")
 FIXED = {"direction": ("increased", "decreased"), "mht": ("TRUE", "FALSE")} | dict.fromkeys(
@@ -37,9 +37,10 @@ def is_number(text: str, low: float, high: float) -> bool:
         return False
 
 
-def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None = None) -> list[Finding]:
+def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None = None,
+          lineage: Lineages | None = None) -> list[Finding]:
     """`allowed` maps field names, as in the record, to their known values; an unknown one is a warning, since
-    BugSigDB adds values on request."""
+    BugSigDB adds values on request. `lineage` has the names of the taxa."""
     record = without_na(record)
     found: list[Finding] = []
 
@@ -48,6 +49,11 @@ def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None 
 
     def warn(path: str, message: str) -> None:
         found.append(Finding("warning", path, message))
+
+    def named(tax_ids: list[int], notes: Mapping[int, str]) -> str:
+        names = [((lineage or {}).get(t, ("", f"NCBI taxon {t}"))[1].split("|")[-1].split("__", 1)[-1] + notes[t])
+                 for t in tax_ids[:5]]
+        return ", ".join(names) + (f" and {len(tax_ids) - 5} more" if len(tax_ids) > 5 else "")
 
     def values(path: str, f: dict[str, str | None]) -> None:
         for key, value in f.items():
@@ -86,7 +92,8 @@ def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None 
         _experiment(path, e["fields"], error, warn)
         if not e["signatures"]:
             warn(f"{path}signatures", "This experiment has no signatures.")
-        directions: dict[int, set[str | None]] = {}
+        directions: dict[int, dict[str | None, int]] = {}  # tax ID -> direction -> signature
+        lists: dict[tuple[str, str], list[int]] = {}  # source and direction -> signatures
         for s in e["signatures"]:
             path_s = f"{path}signatures/{s['n']}/"
             values(path_s, s["fields"])
@@ -103,12 +110,21 @@ def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None 
                 warn(f"{path_s}taxa", "Some taxa have no NCBI ID.")
             if not ids:
                 error(f"{path_s}taxa", "A signature needs at least one taxon with an NCBI ID.")
-            if any(n > 1 for n in ids.values()):
-                warn(f"{path_s}taxa", "A taxon is listed more than once.")
+            if twice := [t for t, n in ids.items() if n > 1]:
+                warn(f"{path_s}taxa", f"Listed more than once: {named(twice, dict.fromkeys(twice, ''))}. "
+                     "Readers see it once, with a note.")
             for tax_id in ids:
-                directions.setdefault(tax_id, set()).add(s["fields"].get("direction"))
-        if any({"increased", "decreased"} <= d for d in directions.values()):
-            warn(f"{path}signatures", "A taxon is both increased and decreased in this experiment.")
+                directions.setdefault(tax_id, {})[s["fields"].get("direction")] = s["n"]
+            if s["fields"].get("source") and s["fields"].get("direction"):
+                lists.setdefault((s["fields"]["source"], s["fields"]["direction"]), []).append(s["n"])
+        both = {t: f" (signatures {d['increased']} and {d['decreased']})" for t, d in directions.items()
+                if {"increased", "decreased"} <= d.keys()}
+        if both:
+            warn(f"{path}signatures", f"Both increased and decreased in this experiment: {named(list(both), both)}.")
+        for (source, direction), ns in lists.items():
+            if len(ns) > 1:
+                warn(f"{path}signatures", f"Signatures {' and '.join(map(str, ns))} have the same source ({source}) and the "
+                     f"same direction ({direction}). Is that right?")
     return found
 
 

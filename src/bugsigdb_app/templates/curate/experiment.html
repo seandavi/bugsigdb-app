@@ -10,23 +10,31 @@
 </details>
 {% endmacro %}
 
-{% macro row(s, k, r, first=False) %}
+{% macro row(s, k, r) %}
 {% set name = 's' ~ s.n ~ '.t' %}
 {% if r.candidates is defined %}
-<li class="choice{{ ' open' if r.undecided }}"{% if first %} id="s{{ s.n }}-open"{% endif %}>
+<li class="choice{{ ' open' if r.undecided }}" id="s{{ s.n }}-t{{ k }}" tabindex="-1">
   {% set written = last_level(r.written) %}
   <fieldset><legend>{% if r.tax_id %}“{{ written }}” is the name of more than one taxon. Is this the right one?{% elif not r.undecided %}{{ '“' ~ written ~ '”' if written else 'A taxon without a name' }} is kept without an NCBI ID.{% elif r.candidates %}“{{ written }}”: which taxon is it?{% else %}“{{ written }}” is not in NCBI’s taxonomy.{% endif %}</legend>
     {% for c in r.candidates %}
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.apart %}, {{ c.apart }}{% endif %}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'in ' ~ c.n_used ~ ' BugSigDB experiment' ~ ('s' if c.n_used != 1) if c.n_used else 'not in BugSigDB yet' }}</small></label>
     {% endfor %}
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="|{{ r.written }}"{{ ' checked' if r.undecided }}> <span>Decide later</span> <small>you can save the draft, but not send it to review</small></label>
-    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="keep|{{ r.written }}"{{ ' checked' if not r.tax_id and not r.undecided }}> <span>Keep the name: it has no NCBI ID</span></label>
+    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="keep|{{ r.written }}"{{ ' checked' if not r.tax_id and not r.undecided }}> <span>Keep the name as written, without an NCBI ID</span></label>
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value=""> <span>Leave it out</span></label>
   </fieldset>
 </li>
+{% elif r.written and not r.written.isdecimal() %}
+{# matched under another name: only a suggestion, so what was written can be kept here too #}
+{% set x = taxon_name(r.tax_id, lineage) %}
+<li class="choice"><fieldset><legend>You wrote “{{ last_level(r.written) }}”</legend>
+  <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ r.tax_id }}|{{ r.written }}" checked> <span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% if x.rank %} <small>{{ x.rank }}</small>{% endif %}{% if r.tax_id in twice[s.n] %} <small class="aka">listed twice</small>{% endif %}</label>
+  <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="keep|{{ r.written }}"> <span>Keep the name as written, without an NCBI ID</span></label>
+  <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value=""> <span>Leave it out</span></label>
+</fieldset></li>
 {% else %}
 {% set x = taxon_name(r.tax_id, lineage) %}
-<li><label><input type="checkbox" name="{{ name }}" value="{{ r.tax_id }}|{{ r.written }}" checked> <span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% if x.rank %} <small>{{ x.rank }}</small>{% endif %}{% if r.written %} <small class="aka">you wrote “{{ r.written }}”: this is its name now</small>{% endif %}{% if r.tax_id in twice[s.n] %} <small class="aka">listed twice</small>{% endif %}</label></li>
+<li><label><input type="checkbox" name="{{ name }}" value="{{ r.tax_id }}|{{ r.written }}" checked> <span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% if x.rank %} <small>{{ x.rank }}</small>{% endif %}{% if r.written %} <small class="aka">you wrote “{{ r.written }}”</small>{% endif %}{% if r.tax_id in twice[s.n] %} <small class="aka">listed twice</small>{% endif %}</label></li>
 {% endif %}
 {% endmacro %}
 
@@ -47,11 +55,11 @@
   <div class="field taxa" id="{{ p }}-taxa"{% if focus == p ~ '-taxa' %} tabindex="-1" data-focus{% endif %}>
     <p class="label">Taxa</p>
     {% if list %}
-    <p class="tally{{ ' open' if open }}">{% if open %}<b>{{ open }} of {{ list|length }} still need{{ 's' if open == 1 }} your choice.</b> <a href="#{{ p }}-open">Go to the first</a>. The rest are done.{% elif kept %}{{ list|length - kept }} of {{ list|length }} are matched to NCBI’s taxonomy, {{ kept }} kept without an ID.{% else %}All {{ list|length }} are matched to NCBI’s taxonomy.{% endif %} Untick one to take it out.</p>
+    <p class="tally{{ ' open' if open }}">{% if open %}<b>{{ open }} of {{ list|length }} still need{{ 's' if open == 1 }} your choice.</b> <a href="#{{ p }}-t{{ list.index(undecided[0]) + 1 }}">Go to the first</a>. The rest are done.{% elif kept %}{{ list|length - kept }} of {{ list|length }} are matched to NCBI’s taxonomy, {{ kept }} kept without an ID.{% else %}All {{ list|length }} are matched to NCBI’s taxonomy.{% endif %} Untick one to take it out.</p>
     {% endif %}
     {{ findings(found.get(path ~ 'taxa')) }}
     <div data-picker="{{ p }}.t" data-kind="taxon" class="picker">
-      <ul class="picked taxa-list">{% for r in list %}{{ row(s, loop.index, r, undecided and r is sameas undecided[0]) }}{% endfor %}</ul>
+      <ul class="picked taxa-list">{% for r in list %}{{ row(s, loop.index, r) }}{% endfor %}</ul>
       <label for="{{ p }}-paste">Paste a list, one name per line</label>
       <p class="help" id="{{ p }}-paste-help">Copy the names from the paper’s table. Old names, NCBI IDs and names like g__Bacteroides work too.</p>
       <textarea id="{{ p }}-paste" name="{{ p }}.paste" rows="3" spellcheck="false" autocapitalize="none" aria-describedby="{{ p }}-paste-help"></textarea>
@@ -77,7 +85,7 @@
     <p class="hint">An experiment is one comparison between two groups. If the paper makes several comparisons, add one experiment for each.</p>
     {{ refused(refusal, since|default([]), lineage, conflicts) }}
     {% if copied|default(none) %}<div class="notice" role="status"><p>Copied from experiment {{ copied }}, without its results. <b>Change what is different</b>, then add this comparison’s own taxa and diversity results.</p></div>{% endif %}
-    {% if all %}<p class="tally{{ ' open' if errors }}">{% if errors %}<b>{{ errors }} to fix</b> before you can send it to review{% endif %}{% if errors and all|length > errors %}, and {% endif %}{% if all|length > errors %}{{ all|length - errors }} to look at again{% endif %}. Each is marked next to its field.</p>{% endif %}
+    {% if all %}<p class="tally{{ ' open' if errors }}" data-found>{% if errors %}<b>{{ errors }} to fix</b> before you can send it to review{% endif %}{% if errors and all|length > errors %}, and {% endif %}{% if all|length > errors %}{{ all|length - errors }} to look at again{% endif %}. Each is marked next to its field.</p>{% endif %}
 
     <section class="panel"><h2>Who is compared</h2>{{ fields_of(groups, 'pairs') }}</section>
     <section class="panel"><h2>What was sampled</h2>{{ fields_of(where) }}</section>

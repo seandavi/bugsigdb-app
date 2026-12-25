@@ -27,7 +27,7 @@ def norm(name: str) -> str:
     return " ".join(n.replace("_", " ").lower().split())
 
 
-def _tax_id(text: str) -> int | None:
+def parse_tax_id(text: str) -> int | None:
     """The ID in '853', 'NCBITaxon:853' or 'NCBITaxon_853'; None for any other text."""
     m = re.fullmatch(r"\s*(?:NCBITaxon[:_])?([0-9]{1,10})\s*", text, re.IGNORECASE)
     return int(m[1]) if m and int(m[1]) < 2**31 else None
@@ -104,7 +104,7 @@ def _matched(hit: str, label: str) -> str | None:
 
 
 async def _search_taxa(db, q: str, limit: int, where: str, used: str) -> list[dict[str, Any]]:
-    tax_id, old = _tax_id(q), None
+    tax_id, old = parse_tax_id(q), None
     if tax_id is not None:
         q = str(tax_id)
         if current := await db.fetchval("select tax_id from vocab.merged where old_tax_id = $1", tax_id):
@@ -143,19 +143,20 @@ async def _with_groups(db, taxa: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 async def search_terms(db, kind: str, q: str, limit: int = 20) -> list[dict[str, Any]]:
     """Terms of `kind` (condition, body_site, host_species) by label, synonym or ID:
-    id, label, matched, n_used, obsolete, replaced_by. Host species are NCBI eukaryotes."""
+    id, label, matched, n_used, obsolete, replaced_by, definition. Host species are NCBI eukaryotes."""
     if kind not in ("condition", "body_site", "host_species"):
         raise ValueError(f"unknown kind: {kind}")
     ident = q.strip().upper().replace("_", ":").replace("ORDO:", "ORPHANET:")
     hits = [{"id": h["id"], "label": h["label"], "matched": None if h["tier"] == 0 else _matched(h["hit"], h["label"]),
-             "n_used": h["n_used"], "obsolete": h["obsolete"], "replaced_by": h["replaced_by"]}
+             "n_used": h["n_used"], "obsolete": h["obsolete"], "replaced_by": h["replaced_by"],
+             "definition": h["definition"]}
             for h in await _search(db, q, ident, limit, names="vocab.term_name", key="id",
                                    entity=f"(select * from vocab.term where kind = '{kind}')",
                                    where=f"kind = '{kind}'", id_match="upper(id) = $4", used="n_used",
-                                   columns="e.id, e.label, e.n_used, e.obsolete, e.replaced_by")]
+                                   columns="e.id, e.label, e.n_used, e.obsolete, e.replaced_by, e.definition")]
     if kind == "host_species":
         hits += [{"id": f"NCBITAXON:{t['tax_id']}", "label": t["name"], "matched": t["matched"],
-                  "n_used": t["n_used"], "obsolete": False, "replaced_by": None}
+                  "n_used": t["n_used"], "obsolete": False, "replaced_by": None, "definition": None}
                  for t in await _search_taxa(db, q, limit, "host", "n_host")]
     return hits[:limit]
 
@@ -170,7 +171,7 @@ def _parse(line: str) -> tuple[str | None, list[int | str], list[tuple[str | Non
     if not parts:
         return None, [], []
     *above, (hint, last) = [(m[1].lower() if (m := _RANK_PREFIX.match(p)) else None,
-                             norm(p) if (tax_id := _tax_id(p)) is None else tax_id) for p in parts]
+                             norm(p) if (tax_id := parse_tax_id(p)) is None else tax_id) for p in parts]
     if hint == "s" and above and " " not in last:  # QIIME writes g__Bacteroides;s__fragilis
         return hint, [f"{above[-1][1]} {last}", last], above
     return hint, [last], above
@@ -265,10 +266,10 @@ async def lineage(db, tax_ids) -> dict[int, tuple[str, str]]:
     return {start: ("|".join(i for i, _ in p), "|".join(n for _, n in p)) for start, p in paths.items()}
 
 
-async def allowed(db, field: str) -> list[str]:
-    """Allowed values of a record field (its name in `records`), most used first."""
-    values = [r["value"] for r in await db.fetch(
-        "select value from vocab.allowed where field = $1 order by n desc, value", field)]
+async def allowed(db, field: str) -> dict[str, int]:
+    """Allowed values of a record field (its name in `records`), most used first, and how often BugSigDB uses each."""
+    values = {r["value"]: r["n"] for r in await db.fetch(
+        "select value, n from vocab.allowed where field = $1 order by n desc, value", field)}
     if not values:
         raise ValueError(f"no allowed values for field: {field}")
     return values

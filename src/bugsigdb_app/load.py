@@ -104,7 +104,12 @@ create table signature (
 create table signature_taxon (
     bsdb_id text not null,
     tax_id integer not null,
+    n_listed integer not null default 1,  -- more if the signature lists the taxon again; every count takes it once
     primary key (bsdb_id, tax_id)
+);
+create table signature_name (  -- what a signature lists that has no NCBI ID: on its own pages only, in no count of taxa
+    bsdb_id text not null,
+    name text not null  -- blank if the dump gives none
 );
 create table trait (like bsdb.source_trait);
 """
@@ -162,6 +167,7 @@ create index on taxon (lower(name) text_pattern_ops);
 create index on taxon_ancestor (tax_id);
 create index on signature (study_id, experiment_id);
 create index on signature_taxon (tax_id);
+create index on signature_name (bsdb_id);
 create index on experiment_condition (ontology_id);
 insert into trait select s.* from bsdb.source_trait s join taxon using (tax_id);
 create index on trait (tax_id);
@@ -281,6 +287,14 @@ def parse_taxa(ids: str, names: str) -> list[list[tuple[int, str, str | None]]]:
     return paths
 
 
+def parse_names_without_id(ids: str, names: str) -> list[str]:
+    """The names in one signature's list of taxa that have an empty ID path, as the dump has them."""
+    if na(names) is None:
+        return []
+    listed = names.split(",")
+    return [name for i, name in zip(ids.split(";") if na(ids) else [""] * len(listed), listed, strict=True) if not i]
+
+
 def drop_duplicate_ids(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     """One row per BSDB ID. The dump sometimes repeats an ID, once with its data and once nearly blank
     (bsdb:41645116/16/2 on 2026-12-24): keep the row with the most filled-in fields."""
@@ -312,7 +326,7 @@ def build_bsdb(rows: list[dict[str, str]], sandbox: Container[str] = ()) -> dict
     experiments: dict[tuple[str, int], tuple] = {}
     exp_conditions: set[tuple] = set()
     condition_names: dict[str, Counter] = defaultdict(Counter)
-    signatures, links = [], set()
+    signatures, links, unlinked = [], Counter(), []
     for r in rows:
         study_id, experiment_id, signature_id = parse_bsdb_id(r["BSDB ID"])
         # ponytail: first row wins for study and experiment columns (they never differ in the dump)
@@ -336,7 +350,9 @@ def build_bsdb(rows: list[dict[str, str]], sandbox: Container[str] = ()) -> dict
                 # ponytail: first-seen name and parent win if exports disagree
                 taxa.setdefault(tax_id, (tax_id, name, rank, parent))
                 parent = tax_id
-            links.add((r["BSDB ID"], path[-1][0]))
+            links[r["BSDB ID"], path[-1][0]] += 1
+        unlinked += [(r["BSDB ID"], name)
+                     for name in parse_names_without_id(r["NCBI Taxonomy IDs"], r["MetaPhlAn taxon names"])]
     # an ID's display name is its most common one (a few rows pair IDs with the wrong name)
     conditions = [(oid, names.most_common(1)[0][0] if names else oid)
                   for oid, names in condition_names.items()]
@@ -347,7 +363,8 @@ def build_bsdb(rows: list[dict[str, str]], sandbox: Container[str] = ()) -> dict
         "condition": conditions,
         "experiment_condition": sorted(exp_conditions),
         "signature": signatures,
-        "signature_taxon": sorted(links),
+        "signature_taxon": sorted((*link, n) for link, n in links.items()),
+        "signature_name": unlinked,
     }
 
 
