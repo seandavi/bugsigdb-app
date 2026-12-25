@@ -152,8 +152,9 @@ async def read_fields(db: Any, fields: list[Field], old: dict[str, str | None], 
 async def _term(db: Any, kind: str, text: str) -> tuple[str, str] | dict[str, Any]:
     """The (ID, label) that `text` names, or a question to the curator."""
     hits = await vocab.search_terms(db, SEARCHED[kind], text, 6)
-    if hits and not hits[0]["obsolete"] and _is_called(hits[0], text):
-        return hits[0]["id"], hits[0]["label"]
+    called = [h for h in hits if not h["obsolete"] and _is_called(h, text)]
+    if len(called) == 1:  # of several with this name, only the curator can say which
+        return called[0]["id"], called[0]["label"]
     return {"text": text, "options": await options(db, kind, text)}
 
 
@@ -189,10 +190,11 @@ async def _read_terms(db: Any, f: Field, old: dict, out: dict, chosen: list[str]
 async def options(db: Any, kind: str, text: str) -> list[dict[str, Any]]:
     """What the picker offers for `text`: the value to post, how to show it, and whether that is what `text` says."""
     if kind == "taxon":
+        [m] = await vocab.match_taxa(db, [text])
+        sure = m["candidates"][0]["tax_id"] if m["status"] in ("exact", "synonym") and len(m["candidates"]) == 1 else None
         return [{"value": f"{t['tax_id']}|", "label": t["name"], "matched": t["matched"], "note": t["rank"],
                  "apart": t["apart"], "n": t["n_used"],
-                 "exact": vocab.parse_tax_id(text) == t["tax_id"]
-                 or vocab.norm(t["matched"] or t["name"]) == vocab.norm(text)}
+                 "exact": t["tax_id"] == sure}
                 for t in tell_apart(await vocab.search_taxa(db, text, 8))]
     out: dict[str, dict[str, Any]] = {}
     for t in await vocab.search_terms(db, kind, text, 8):
@@ -208,7 +210,8 @@ async def options(db: Any, kind: str, text: str) -> list[dict[str, Any]]:
         out.setdefault(value, {"value": value, "label": t["label"], "matched": matched, "n": t["n_used"], "exact": exact,
                                "note": t["id"] + (" (retired)" if t["obsolete"] else ""), "definition": t["definition"]})
     same = Counter(vocab.norm(o["label"]) for o in out.values())
-    return [o | {"definition": textwrap.shorten(o["definition"], 120, placeholder="…")
+    alone = sum(o["exact"] for o in out.values()) == 1
+    return [o | {"exact": o["exact"] and alone, "definition": textwrap.shorten(o["definition"], 120, placeholder="…")
                  if o["definition"] and same[vocab.norm(o["label"])] > 1 else None} for o in out.values()]
 
 

@@ -51,11 +51,11 @@
 {%- endmacro %}
 
 {% macro taxa_chips(g, max=24) -%}
-{% set room = [max - g.taxa|length, 0]|max %}{% set more = g.taxa|length + g.n_without_id - max %}
+{% set more = g.taxa|length - max %}
 <ul class="chips chips-sm">
   {% for x in g.taxa[:max] %}<li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span>{{ again(x) }}</a></li>{% endfor %}
-  {% for name in g.names_without_id[:room] %}<li class="plain">{{ name or 'Name not given' }} <span class="noid">no NCBI ID</span></li>{% endfor %}
   {% if more > 0 %}<li class="more">+{{ more }} more</li>{% endif %}
+  {% for name in g.names_without_id %}<li class="plain">{{ name or 'Name not given' }} <span class="noid">no NCBI ID</span></li>{% endfor %}
 </ul>
 {%- endmacro %}
 

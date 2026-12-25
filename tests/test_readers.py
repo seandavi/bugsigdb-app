@@ -146,7 +146,7 @@ async def test_names_without_an_id_are_shown_and_counted(db, client):  # noqa: F
     assert (await app_module.get_signature("100", 1, 1))["n_without_id"] == 2
     assert "names_without_id" in app_module.mcp.instructions
     for path in ("/study/101", "/study/101/experiment/1", "/study/101/experiment/1/signature/1"):
-        assert "NCBI ID" not in await page(client, path)
+        assert "no NCBI ID" not in await page(client, path)
     assert (await client.get("/taxon/216851")).status_code == 200
 
 

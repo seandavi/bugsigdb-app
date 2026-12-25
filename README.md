@@ -110,7 +110,7 @@ just test    # once before: uv run playwright install chromium
 ```
 
 **Curation pages** (a sandbox, see [the charter](docs/charter.md)) are at `/curate` when the app runs with
-`CURATION=1`, as `just dev` does. They need `just vocab`. There is no sign-in: whoever opens them picks one of four
+`CURATION=1`, as `just dev` does. They need `just vocab`, again after an update that changes `vocab_load.py`. There is no sign-in: whoever opens them picks one of four
 made-up people and can publish, so keep them off the public site.
 
 The public deployment runs from [`deploy/onclappc02/`](deploy/onclappc02/) (Docker Compose behind

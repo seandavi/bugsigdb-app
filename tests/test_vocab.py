@@ -231,6 +231,17 @@ async def test_entries_that_read_the_same_are_told_apart(db):
     assert oral["definition"] is None
 
 
+async def test_nothing_is_picked_for_the_curator_unless_it_is_the_only_match(db):
+    # two terms are called saliva
+    assert not any(o["exact"] for o in await curate_forms.options(db, "body_site", "saliva"))
+    assert "options" in await curate_forms._term(db, "body_site", "saliva")
+    assert await curate_forms._term(db, "body_site", "stool") == ("UBERON:0001988", "Feces")
+    # a scientific name wins, but not when it is also another microbe's name
+    marked = {name: [o["value"] for o in await curate_forms.options(db, "taxon", name) if o["exact"]]
+              for name in ("Faecalibacterium", "Nitrospira")}
+    assert marked == {"Faecalibacterium": ["216851|"], "Nitrospira": []}
+
+
 async def test_only_a_whole_name_or_id_is_what_was_typed(db):
     async def exact(kind, text):
         return [o["label"] for o in await curate_forms.options(db, kind, text) if o["exact"]]
@@ -242,7 +253,7 @@ async def test_only_a_whole_name_or_id_is_what_was_typed(db):
     for text in "Firmicutes", "1239", "p__Firmicutes", "NCBITaxon:1239":
         assert await exact("taxon", text) == ["Bacillota"], text
     assert await exact("taxon", "999") == ["Faecalibacterium prausnitzii"]
-    assert await exact("taxon", "Bacillus") == ["Bacillus", "Bacillus"]
+    assert await exact("taxon", "Bacillus") == []  # a bacterium and an insect
     for text in "Faecalibacterium_2", "Bacilus":
         assert await exact("taxon", text) == [], text
 

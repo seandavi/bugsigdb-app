@@ -727,8 +727,12 @@ def test_enter_never_picks_what_the_text_before_offered(site, browser):
     for route in held:
         route.continue_()
     expect(options.first).to_contain_text("Nitrospira")
+    # a genus, and the old name of a class: nothing is taken until one is chosen
     page.keyboard.press("Enter")
-    expect(one.get_by_role("checkbox", name="Nitrospiria class")).to_be_checked()
+    expect(options.first).to_be_visible()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    expect(one.get_by_role("checkbox", name=re.compile("^Nitrospir"))).to_be_checked()
 
 
 def test_a_signature_to_remove_stays_until_the_save(site, browser):
