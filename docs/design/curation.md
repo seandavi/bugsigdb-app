@@ -127,10 +127,18 @@ experiment alone credits nobody on the signatures. The submitter, submission dat
 treat it that way, and it is saved as blank.
 
 **Taxa without an NCBI ID.** A pasted name that matches nothing is undecided: it can be saved in a draft, but is an error
-at submission. The curator chooses the taxon, leaves the name out, or keeps it because NCBI has no ID for it, which is only
+at submission. The curator chooses the taxon, leaves the name out, or keeps it as written, without an ID, which is only
 a warning. Names without an ID that BugSigDB already has count as kept, with their exact text. The dump has no column for
 this and needs none: no undecided name can be published. Where two taxa have the same name and rank (*Bacillus* is also a
 genus of stick insects), the choices show their phylum, a plain word such as "animals", and the NCBI ID.
+Published names without an ID are in `bsdb.signature_name`, apart from the taxa: the pages, API and MCP show and count them
+with their signature, and taxon pages and roll-ups never see them.
+
+**Signature numbers** are part of the ID. A new experiment's form has a block for each direction, and the first save numbers
+the ones that were used from 1. After that a number is never changed, and never used again for another signature.
+
+**Suggestions are not answers.** A picker marks an entry from the start only if what was typed is its ID, or its whole label
+or synonym. Terms with the same label show a short definition from their ontology.
 
 **Modules.** `curation.py` owns states, versions and rules, with no HTTP. `checks.py` takes a record and
 returns findings (error or warning, with the path of the field). `curate_forms.py` reads a posted form onto a record.

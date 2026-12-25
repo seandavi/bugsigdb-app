@@ -54,6 +54,7 @@ body {
   min-height: 100vh;
 }
 main { flex: 1; }
+main:focus { outline: none; }  /* where the skip link goes */
 a { color: var(--brand); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 2px; }
 :focus-visible { outline: 3px solid var(--brand-2); outline-offset: 2px; border-radius: 4px; }
@@ -462,7 +463,7 @@ section[id] { scroll-margin-top: 120px; }
 .notice.bad { background: var(--bad-soft); border-left-color: var(--bad); }
 .notice.warn { background: var(--warn-soft); border-left-color: var(--pred); }
 .notice.good { background: var(--good-soft); }
-.notice blockquote, .history blockquote { margin: .4rem 0; padding: .1rem 0 .1rem .9rem; border-left: 3px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
+.notice blockquote, .history blockquote, .next blockquote { margin: .4rem 0; padding: .1rem 0 .1rem .9rem; border-left: 3px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
 .finding { font-size: .9rem; margin: .35rem 0 0; }
 .finding.error b { color: var(--bad); }
 .finding.warning b { color: var(--pred); }
@@ -515,6 +516,7 @@ section[id] { scroll-margin-top: 120px; }
 .taxa .picker .btn { justify-self: start; }
 .picked .choice { flex: 1 1 100%; }
 .choice fieldset, .ask { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin: 0; min-width: 0; }
+.choice { scroll-margin-top: 90px; }
 .choice.open fieldset, .ask { border: 2px solid var(--pred); background: var(--warn-soft); }
 .choice legend { font-weight: 650; padding: 0 .3rem; }
 .ask { margin-top: .5rem; }

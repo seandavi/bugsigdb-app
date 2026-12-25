@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from bugsigdb_app import queries
+from bugsigdb_app.checks import split_values
 from bugsigdb_app.queries import wiki
 
 HERE = Path(__file__).parent
@@ -52,7 +53,16 @@ def group_traits(traits: list[dict]) -> list[dict]:
     return out
 
 
-templates.env.globals.update(wiki=wiki, EVIDENCE=EVIDENCE, ITALIC_RANKS=ITALIC_RANKS)
+def shown(key: str, value: str | None) -> str:
+    """A field's value for reading."""
+    if value and key == "region_16s":
+        return "V" + value[0] + (f"-V{value[-1]}" if len(value) > 1 else "")
+    if key == "mht":
+        value = {"TRUE": "Yes", "FALSE": "No"}.get(value, value)
+    return ", ".join(split_values(value))
+
+
+templates.env.globals.update(wiki=wiki, EVIDENCE=EVIDENCE, ITALIC_RANKS=ITALIC_RANKS, shown=shown)
 templates.env.filters["num"] = lambda n: f"{n:,}" if isinstance(n, int) else n
 templates.env.filters["commas"] = lambda s: s.replace(",", ", ").replace(",  ", ", ")
 

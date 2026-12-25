@@ -43,7 +43,7 @@
       </nav>
     </div>
   </header>
-  <main id="main">{% block main %}{% endblock %}</main>
+  <main id="main" tabindex="-1">{% block main %}{% endblock %}</main>
   <footer class="footer">
     <div class="wrap">
       <p>Signatures from <a href="https://bugsigdb.org">BugSigDB</a>
@@ -54,6 +54,8 @@
       <p>Open source (MIT) at <a href="https://github.com/seandavi/bugsigdb-app">seandavi/bugsigdb-app</a> ·
         <a href="https://github.com/seandavi/bugsigdb-app/issues">report a problem or suggest a feature</a> ·
         data corrections go to <a href="https://bugsigdb.org">BugSigDB</a>.</p>
+      <p><a href="/export/full_dump.csv" rel="nofollow">Download all signatures as CSV</a>: BugSigDB’s, in its own full export
+        format, and any curated on this site. The first line of the file says which those are.</p>
     </div>
   </footer>
 </body>

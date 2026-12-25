@@ -9,6 +9,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,8 @@ import pytest
 from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
 from test_curation import load, upstream
 from test_vocab import build_vocab, execute, new_database
+
+from bugsigdb_app.load import LOCK
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
 
@@ -194,6 +197,7 @@ def test_the_charter_tasks(site, browser):
     # 5. As a reviewer: find it, spot the wrong direction, send it back saying why
     rita.goto("/curate")
     rita.get_by_role("link", name="An invented paper about asthma, number 90000001").click()
+    expect(rita.locator(".next blockquote")).to_have_text("First one from me")
     expect(rita.get_by_text("Higher in Cases than in Controls").first).to_be_visible()
     rita.get_by_role("button", name="Send back to Ana").click()
     expect(rita.get_by_role("alert")).to_contain_text("Please write a comment")
@@ -268,6 +272,88 @@ def test_pasted_names_that_need_a_choice(site, browser):
     page.get_by_role("link", name="Leave without saving").click()
     page.get_by_role("button", name="Send to review").click()
     expect(page.get_by_role("heading", name="Waiting for review")).to_be_visible()
+
+
+def test_what_was_solved_is_not_marked_any_more(site, browser):
+    page = as_person(browser, site, "Ben")
+    start(page, "90000024")
+    page.get_by_role("link", name="Add the first experiment").click()
+    signature(page, 1).get_by_label("Paste a list").fill("Bacillus\nBacilus")
+    signature(page, 1).get_by_role("button", name="Match these names").click()
+    save(page)
+    notice = page.locator(".notice.warn")
+    expect(notice).to_contain_text(re.compile("Saved experiment 1. It is not complete: [0-9]+ to fix before review"))
+    page.get_by_role("link", name="Edit experiment 1").click()
+    one = signature(page, 1)
+    # a link within the page neither reloads it nor asks to leave
+    group1 = page.get_by_label("Group 1: the group of interest")
+    group1.fill("Cases")
+    expect(page.locator(".field:has(#f-group1) .finding")).to_have_count(0)
+    expect(page.locator(".field:has(#f-group0) .finding")).to_have_count(1)
+    one.get_by_role("link", name="Go to the first").click()
+    expect(page.locator("#s1-t1")).to_be_focused()
+    expect(group1).to_have_value("Cases")
+    one.get_by_role("group", name="“Bacillus”").get_by_label("Bacillus genus, Bacillota").check()
+    expect(one.locator(".tally")).to_contain_text("1 still needs your choice. Go to the first")
+    expect(one.locator(".choice.open")).to_have_count(1)
+    expect(one.locator(".taxa .finding").first).to_be_visible()
+    one.get_by_role("link", name="Go to the first").click()
+    expect(page.locator("#s1-t2")).to_be_focused()
+    one.get_by_role("group", name="“Bacilus”").get_by_label("Leave it out").check()
+    expect(one.locator(".tally")).to_have_text("You have chosen for every name.")
+    expect(one.locator(".taxa .finding")).to_have_count(0)
+
+
+@pytest.mark.parametrize("path", ["/curate", "/studies"])
+def test_the_skip_link_moves_the_keyboard(site, browser, path):
+    page = as_person(browser, site, "Ben")
+    page.goto(path)
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("link", name="Skip to content")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("main")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator("main :focus")).to_have_count(1)
+
+
+def test_leaving_while_a_study_is_published(site, database, browser):
+    ana, rita = as_person(browser, site, "Ana"), as_person(browser, site, "Rita")
+    draft(ana, "90000025")
+    ana.get_by_role("button", name="Send to review").click()
+    expect(ana.get_by_role("heading", name="Waiting for review")).to_be_visible()
+    rita.goto("/curate/study/90000025")
+    rita.get_by_label("What Ana should know").fill("Well done")
+    asked = []
+    rita.on("dialog", lambda d: asked.append(d.message))
+    hold, held = threading.Event(), threading.Event()
+
+    async def rebuild_slowly() -> None:
+        conn = await asyncpg.connect(database)
+        async with conn.transaction():
+            await conn.execute(LOCK)
+            held.set()
+            await asyncio.to_thread(hold.wait)
+        await conn.close()
+
+    with ThreadPoolExecutor() as thread:
+        try:
+            running = thread.submit(asyncio.run, rebuild_slowly())
+            assert held.wait(10)
+            rita.get_by_role("button", name="Approve and publish").click()
+            expect(rita.locator("#decide [data-status]")).to_have_text("Publishing. This takes a few seconds…")
+            rita.goto("/curate")
+            expect(rita.get_by_role("link", name="number 90000025")).to_contain_text("Being published")
+        finally:
+            hold.set()
+        running.result()
+    assert asked == []
+    waiting = ana.get_by_role("heading", name="Waiting for review")
+    for _ in range(40):  # it goes on without the page that asked for it
+        ana.reload()
+        if not waiting.is_visible():
+            break
+        time.sleep(0.25)
+    expect(ana.get_by_role("heading", name="Published")).to_be_visible()
 
 
 def test_a_name_can_always_be_kept_as_written(site, browser):

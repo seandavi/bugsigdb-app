@@ -155,11 +155,27 @@ function keep(form) {
     if (e.target.type === "hidden") return;
     dirty = true;
     say(form, "Not saved yet");
+    outdated(form, e.target.closest(".field"));
     clearTimeout(timer);
     timer = setTimeout(save, 400);
   };
   form.addEventListener("input", changed);
   form.addEventListener("change", changed);
+}
+// What the checks said about a field is about what it had before; saving checks it again.
+function outdated(form, field) {
+  if (!field) return;
+  for (const c of field.querySelectorAll(".choice")) c.classList.toggle("open", !!c.querySelector('[value^="|"]:checked'));  // "Decide later"
+  const open = field.querySelectorAll(".choice.open"), tally = field.querySelector(".tally.open");
+  if (tally && open.length) {
+    tally.querySelector("b").textContent = `${open.length} still need${open.length === 1 ? "s" : ""} your choice.`;
+    tally.querySelector("a").hash = open[0].id;
+  } else if (tally) { tally.textContent = "You have chosen for every name."; tally.classList.remove("open"); }
+  if (open.length || !field.querySelector(".finding")) return;
+  field.querySelectorAll(".finding").forEach((f) => f.remove());
+  field.classList.remove("has-error");
+  const all = form.querySelector("[data-found]");
+  if (all) all.textContent = "What you change is checked again when you save.";
 }
 addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 
@@ -171,6 +187,9 @@ async function send(form, data, busy = "Working…") {
   if (form.dataset.sending) return;
   const restoring = data.get("do") === "restore";  // what is typed is in the backup, not yet in the form
   if (dirty && !restoring && "keep" in form.dataset) backup(form);
+  // a comment is all this form has: once sent, there is nothing to stay for. If it is not taken, the copy above has it
+  const typed = dirty;
+  if (form.dataset.keep === "text") dirty = false;
   const key = backupKey(form), focused = document.activeElement, locked = [...form.elements].filter((x) => !x.disabled);
   form.dataset.sending = "1";
   form.setAttribute("aria-busy", "true");
@@ -182,6 +201,7 @@ async function send(form, data, busy = "Working…") {
     res = await fetch(form.getAttribute("action"), { method: "POST", body: data, signal: stop.signal });
     html = await res.text();
   } catch {
+    dirty = typed;
     return say(form, stop.signal.aborted ? "No answer after a minute. What you typed is still here: try again."
       : "No connection. Nothing you typed is lost: try again when you are back online.");
   } finally {
@@ -192,6 +212,7 @@ async function send(form, data, busy = "Working…") {
     focused?.focus({ preventScroll: true });
   }
   if (!res.headers.get("content-type")?.startsWith("text/html")) {
+    dirty = typed;
     let why = "Something went wrong on the server. What you typed is still here: try again.";
     try { why = JSON.parse(html).detail || why; } catch { /* not for people */ }
     return say(form, why);
@@ -204,12 +225,15 @@ async function send(form, data, busy = "Working…") {
   if (restoring) dirty = true;
   document.title = page.title;
   document.querySelector("main").replaceWith(page.querySelector("main"));
-  if (done) history.pushState(null, "", res.url);
+  if (done) { history.pushState(null, "", res.url); here = address(); }
   start();
   const first = document.querySelector("main [data-focus]");
   if (first) { first.focus({ preventScroll: true }); first.scrollIntoView({ block: "center" }); } else scrollTo(0, 0);
 }
-addEventListener("popstate", () => location.reload());
+// a link to a place on this page (`#...`) comes here too, and must leave the form alone
+const address = () => location.pathname + location.search;
+let here = address();
+addEventListener("popstate", () => { if (address() !== here) location.reload(); });
 
 document.addEventListener("submit", (e) => {
   const form = e.target, button = e.submitter;
