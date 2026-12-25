@@ -103,7 +103,8 @@ mcp_app = mcp.streamable_http_app(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    state["pool"] = app.state.pool = await asyncpg.create_pool(os.environ["DATABASE_URL"])
+    state["pool"] = app.state.pool = await asyncpg.create_pool(
+        os.environ["DATABASE_URL"], server_settings={"plan_cache_mode": "force_custom_plan"})
     async with mcp.session_manager.run():
         yield
     await state.pop("pool").close()
