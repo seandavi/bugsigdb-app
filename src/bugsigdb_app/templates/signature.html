@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, condition_chips %}
+{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, condition_chips, sandbox_note, sandbox_badge, sandbox_count %}
 {% set st = g.study %}{% set e = g.experiment %}
-{% block title %}{{ g.name }}: {{ g.direction or '' }} in {{ e.group1 or 'group 1' }} · {{ (st.title or st.name)|striptags }}{% endblock %}
-{% block description %}BugSigDB signature bsdb:{{ g.study_id }}/{{ g.experiment_id }}/{{ g.signature_id }}: {{ g.taxa|length }} taxa {{ g.direction or '' }} in {{ e.group1 or 'group 1' }} vs {{ e.group0 or 'group 0' }}.{% endblock %}
+{% block title %}{% if g.origin == 'sandbox' %}Sandbox: {% endif %}{{ g.name }}: {{ g.direction or '' }} in {{ e.group1 or 'group 1' }} · {{ (st.title or st.name)|striptags }}{% endblock %}
+{% block description %}{{ 'Sandbox signature, not part of BugSigDB:' if g.origin == 'sandbox' else 'BugSigDB signature' }} bsdb:{{ g.study_id }}/{{ g.experiment_id }}/{{ g.signature_id }}: {{ g.taxa|length }} taxa {{ g.direction or '' }} in {{ e.group1 or 'group 1' }} vs {{ e.group0 or 'group 0' }}.{% endblock %}
 {% block main %}
 <article class="card-page">
   <header class="taxon-head">
@@ -13,6 +13,7 @@
         <li><a href="{{ exp_url(st.study_id, g.experiment_id) }}">{{ e.name }}</a></li>
         <li aria-current="page">{{ g.name }}</li>
       </ol></nav>
+      {{ sandbox_note(g) }}
       <p class="kicker">Signature · bsdb:{{ g.study_id }}/{{ g.experiment_id }}/{{ g.signature_id }}</p>
       <h1 class="doc-title">
         {{ g.taxa|length }} tax{{ 'on' if g.taxa|length == 1 else 'a' }} {{ dirbadge(g.direction, long=true) }}
@@ -21,7 +22,7 @@
       <p class="byline">vs {{ e.group0 or 'group 0' }}{% if e.body_site %} · {{ e.body_site }}{% endif %}{% if e.sequencing_type %} · {{ e.sequencing_type }}{% endif %}{% if e.test %} · {{ e.test }}{% endif %}</p>
       <p class="taxon-ids">
         {{ condition_chips(g.conditions) }}
-        <a href="{{ wiki(st.name, e.name, g.name) }}">BugSigDB ↗</a>
+        {% if g.origin != 'sandbox' %}<a href="{{ wiki(st.name, e.name, g.name) }}">BugSigDB ↗</a>{% endif %}
         <a href="/api/studies/{{ st.study_id|urlq }}/experiments/{{ g.experiment_id }}/signatures/{{ g.signature_id }}">JSON</a>
       </p>
     </div>
@@ -33,10 +34,10 @@
     {% endif %}
 
     <section class="panel">
-      <div class="panel-head"><h2>Taxa</h2><p class="legend">ranked by how many BugSigDB signatures name them</p></div>
+      <div class="panel-head"><h2>Taxa</h2><p class="legend">ranked by how many {{ '' if g.taxa|sum(attribute='n_sandbox_signatures') else 'BugSigDB ' }}signatures name them</p></div>
       <ul class="taxlist">
         {% for x in g.taxa %}
-        <li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a>{% if x.rank %} <span class="rank rank-{{ x.rank }}">{{ x.rank }}</span>{% endif %}<span class="n">{{ x.n_signatures|num }}</span></li>
+        <li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a>{% if x.rank %} <span class="rank rank-{{ x.rank }}">{{ x.rank }}</span>{% endif %}<span class="n">{{ x.n_signatures|num }}{{ sandbox_count(x.n_sandbox_signatures) }}</span></li>
         {% else %}<li class="muted">No taxa recorded.</li>{% endfor %}
       </ul>
     </section>
@@ -53,7 +54,7 @@
             <td>{{ dirbadge(x.direction) }}</td>
             <td class="simcell"><span class="hbar"><span style="width: {{ (100 * x.jaccard)|round(1) }}%"></span></span><small>{{ x.shared }} shared · {{ '%.2f'|format(x.jaccard) }}</small></td>
             <td>{{ (x.condition or '—')|commas }}</td>
-            <td class="study"><a href="{{ sig_url(x.study_id, x.experiment_id, x.signature_id) }}">{{ (x.title or x.study_id)|truncate(70)|rich }}</a><small>{{ x.year or '' }} · bsdb:{{ x.study_id }}/{{ x.experiment_id }}/{{ x.signature_id }}</small></td>
+            <td class="study"><a href="{{ sig_url(x.study_id, x.experiment_id, x.signature_id) }}">{{ (x.title or x.study_id)|truncate(70)|rich }}</a>{{ sandbox_badge(x.origin) }}<small>{{ x.year or '' }} · bsdb:{{ x.study_id }}/{{ x.experiment_id }}/{{ x.signature_id }}</small></td>
           </tr>
           {% endfor %}
           </tbody>

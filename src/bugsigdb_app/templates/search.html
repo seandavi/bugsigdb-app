@@ -1,16 +1,16 @@
 {% extends "base.html" %}
-{% from "_macros.html" import rank %}
+{% from "_macros.html" import rank, sandbox_badge, sandbox_count %}
 {% block title %}“{{ q }}” · BugSigDB Explorer{% endblock %}
 {% macro hit(x) -%}
 <a href="{{ x.url }}" class="result">
   <span class="result-name">
     {%- if x.kind == 'taxon' %}<span class="tax{{ ' it' if x.sub in ITALIC_RANKS }}">{{ x.label }}</span> {{ rank(x.sub) }}
-    {%- elif x.kind == 'study' %}<span>{{ x.label|rich }}</span>
+    {%- elif x.kind == 'study' %}<span>{{ x.label|rich }}{{ sandbox_badge(x.origin) }}</span>
     {%- else %}<span>{{ x.label }}</span>{% endif -%}
   </span>
   <span class="result-meta">
     {%- if x.kind == 'condition' %}<span class="mono">{{ x.key }}</span> · {% elif x.kind == 'study' and x.sub %}<i>{{ x.sub }}</i> · {% elif x.kind == 'taxon' %}NCBI {{ x.key }} · {% endif -%}
-    {{ x.weight|num }} signature{{ '' if x.weight == 1 else 's' }}
+    {{ x.weight|num }} signature{{ '' if x.weight == 1 else 's' }}{{ sandbox_count(x.n_sandbox_signatures) }}
   </span>
 </a>
 {%- endmacro %}

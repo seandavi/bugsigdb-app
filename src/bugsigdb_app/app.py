@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
-from bugsigdb_app import queries, web
+from bugsigdb_app import export, queries, web
 
 state: dict[str, asyncpg.Pool] = {}
 
@@ -27,6 +27,10 @@ mcp = MCPServer(
     "Hierarchy: study > experiment (one comparison: condition, body site, groups) > signature (direction + taxa). "
     "Start with search (any entity, any ID); search_taxa, search_studies and search_conditions narrow to one kind. "
     "get_condition ranks taxa by how consistently they go up or down in that condition (sign test). "
+    "A study's `origin` is 'bugsigdb' or 'sandbox', and so is that of everything in it. Sandbox data was curated on "
+    "this site to try out curation: it is NOT part of BugSigDB, so say so whenever you report it. A sandbox study "
+    "that corrects one of BugSigDB's has `original_url`, BugSigDB's own page of it. Counts include sandbox data; "
+    "`n_sandbox_studies`, `n_sandbox_experiments` and `n_sandbox_signatures` beside them say how much. "
     "Study IDs are usually PMIDs; signature IDs look like bsdb:<study>/<experiment>/<signature>. "
     "Data licenses: BugSigDB CC BY 4.0, bugphyzz CC BY-SA 4.0; attribute both when reusing results.",
 )
@@ -116,12 +120,15 @@ app = FastAPI(
     title="BugSigDB Explorer API",
     description="Read-only access to BugSigDB signatures (CC BY 4.0, https://bugsigdb.org) and bugphyzz traits "
     "(CC BY-SA 4.0, https://github.com/waldronlab/bugphyzz), organized by taxon, study and condition. "
+    "Studies with origin 'sandbox' were curated on this site and are NOT part of BugSigDB; counts include them, and "
+    "n_sandbox_* fields say how many. "
     "Source and issues: https://github.com/seandavi/bugsigdb-app",
     license_info={"name": "Code: MIT. Data: CC BY 4.0 (BugSigDB), CC BY-SA 4.0 (bugphyzz)",
                   "url": "https://github.com/seandavi/bugsigdb-app#license"},
     lifespan=lifespan, docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.include_router(web.router)
+app.include_router(export.router)
 app.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
 
 

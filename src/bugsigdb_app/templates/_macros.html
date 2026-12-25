@@ -22,7 +22,7 @@
     <span class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</span>
     {{ rank(t.rank) }}
   </div>
-  <div class="tcard-meta">{{ t.n_signatures|num }} signatures · {{ t.n_studies|num }} studies</div>
+  <div class="tcard-meta">{{ t.n_signatures|num }} signatures · {{ t.n_studies|num }} studies{{ sandbox_count(t.n_sandbox_signatures, 'signatures') }}</div>
   {{ split(t.n_increased, t.n_decreased, label=false) }}
 </a>
 {%- endmacro %}
@@ -51,4 +51,21 @@
 {% macro filterbox(placeholder, id="tf") -%}
 <label class="sr-only" for="{{ id }}">{{ placeholder }}</label>
 <input id="{{ id }}" type="search" placeholder="{{ placeholder }}" data-filter>
+{%- endmacro %}
+
+{# Sandbox data is always named in words. All of these render nothing when there is none. #}
+{% macro sandbox_badge(origin) -%}
+{% if origin == 'sandbox' %} <span class="sbx">Sandbox, not BugSigDB</span>{% endif %}
+{%- endmacro %}
+
+{% macro sandbox_count(n, what='') -%}
+{% if n %} <span class="sbx">{{ n|num }} {{ what }}{{ ' ' if what }}from sandbox</span>{% endif %}
+{%- endmacro %}
+
+{# at the head of a study, experiment or signature page #}
+{% macro sandbox_note(x) -%}
+{% if x.origin == 'sandbox' %}<p class="sbx-note" role="note">
+  {%- if x.original_url %}<b>Sandbox correction. This is not BugSigDB's version of this study.</b>
+  It was changed on this site and is not part of BugSigDB. <a href="{{ x.original_url }}">See the original on BugSigDB ↗</a>
+  {%- else %}<b>Sandbox study. This is not part of BugSigDB.</b> It was curated on this site.{% endif %}</p>{% endif %}
 {%- endmacro %}

@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from bugsigdb_app import queries
+from bugsigdb_app.queries import wiki
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -25,10 +26,6 @@ EVIDENCE = {
     "asr": "Predicted by ancestral state reconstruction",
 }
 ITALIC_RANKS = {"genus", "species", "strain"}
-
-
-def wiki(*parts: str | None) -> str:
-    return "https://bugsigdb.org/" + "/".join(quote((p or "").replace(" ", "_")) for p in parts)
 
 
 def group_traits(traits: list[dict]) -> list[dict]:

@@ -55,7 +55,10 @@ function suggest(input) {
           const label = el("span", "lbl" + (x.kind === "taxon" && italic.has(x.sub) ? " it" : ""), x.label.replace(/<[^>]+>/g, ""));
           const extra = x.kind === "taxon" ? el("span", "rank rank-" + (x.sub || ""), x.sub || "")
             : el("span", "n", x.kind === "condition" ? x.key : (x.sub || ""));
-          items.push(option(x.url, [label, extra, el("span", "n", x.weight.toLocaleString() + " sig.")]));
+          const n = x.n_sandbox_signatures;
+          const sandbox = x.origin === "sandbox" ? "Sandbox, not BugSigDB" : n ? n.toLocaleString() + " from sandbox" : "";
+          items.push(option(x.url, [label, extra, ...(sandbox ? [el("span", "sbx", sandbox)] : []),
+            el("span", "n", x.weight.toLocaleString() + " sig.")]));
         }
       }
       if (r.groups.length) items.push(option("/search?q=" + encodeURIComponent(q), [el("span", "all", "All results for “" + q + "” →")]));

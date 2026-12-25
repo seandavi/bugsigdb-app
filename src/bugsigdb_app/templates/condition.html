@@ -1,12 +1,14 @@
 {% extends "base.html" %}
-{% from "_macros.html" import study_url, filterbox %}
+{% from "_macros.html" import study_url, filterbox, sandbox_badge, sandbox_count %}
 {% block title %}{{ c.name }} · BugSigDB Explorer{% endblock %}
-{% block description %}{{ c.name }} ({{ c.ontology_id }}): {{ c.n_signatures }} microbial signatures from {{ c.n_studies }} studies in BugSigDB, and the taxa most consistently increased or decreased.{% endblock %}
+{% block description %}{{ c.name }} ({{ c.ontology_id }}): {{ c.n_signatures }} microbial signatures from {{ c.n_studies }} studies{{ '' if c.n_sandbox_studies else ' in BugSigDB' }}, and the taxa most consistently increased or decreased.{% if c.n_sandbox_studies %} Includes sandbox data, not part of BugSigDB.{% endif %}{% endblock %}
 {% block main %}
 <article class="card-page">
   <header class="taxon-head">
     <div class="wrap">
       <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/conditions">Conditions</a></li><li aria-current="page">{{ c.ontology_id }}</li></ol></nav>
+      {% if c.n_sandbox_studies %}<p class="sbx-note" role="note"><b>Includes sandbox data, not part of BugSigDB:</b>
+        {{ c.n_sandbox_signatures|num }} of the {{ c.n_signatures|num }} signatures counted here, from {{ c.n_sandbox_studies|num }} stud{{ 'y' if c.n_sandbox_studies == 1 else 'ies' }} curated on this site.</p>{% endif %}
       <p class="kicker">Condition</p>
       <h1 class="doc-title">{{ c.name }}</h1>
       <p class="taxon-ids">
@@ -27,15 +29,15 @@
 
   <div class="wrap card-body">
     <section id="summary" class="tiles">
-      <div class="tile"><b>{{ c.n_studies|num }}</b><span>studies</span></div>
-      <div class="tile"><b>{{ c.n_experiments|num }}</b><span>experiments</span></div>
-      <div class="tile"><b>{{ c.n_signatures|num }}</b><span>signatures</span></div>
+      <div class="tile"><b>{{ c.n_studies|num }}</b><span>studies</span>{{ sandbox_count(c.n_sandbox_studies) }}</div>
+      <div class="tile"><b>{{ c.n_experiments|num }}</b><span>experiments</span>{{ sandbox_count(c.n_sandbox_experiments) }}</div>
+      <div class="tile"><b>{{ c.n_signatures|num }}</b><span>signatures</span>{{ sandbox_count(c.n_sandbox_signatures) }}</div>
       {% if c.body_sites %}
       <div class="tile tile-wide">
         <span>Body sites (experiments)</span>
         <ul class="hbars">
           {% for b in c.body_sites[:5] %}
-          <li><span class="hbar-label">{{ b.body_site }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span></li>
+          <li><span class="hbar-label">{{ b.body_site }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_experiments %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_experiments) }}</span>{% endif %}</li>
           {% endfor %}
         </ul>
       </div>
@@ -57,7 +59,7 @@
           <tbody>
           {% for t in c.taxa %}
           <tr>
-            <td><a href="/taxon/{{ t.tax_id }}" class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</a> <span class="rank rank-{{ t.rank }}">{{ t.rank }}</span></td>
+            <td><a href="/taxon/{{ t.tax_id }}" class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</a> <span class="rank rank-{{ t.rank }}">{{ t.rank }}</span>{% if t.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(t.n_sandbox_signatures, 'signatures') }}</span>{% endif %}</td>
             <td class="dvcell">
               <span class="dv-bars">
                 <span class="dv-side dv-down">{% if t.decreased %}<i>{{ t.decreased }}</i>{% endif %}<span class="bar" style="width: {{ (85 * t.decreased / scale)|round(1) }}%"></span></span>
@@ -84,7 +86,7 @@
           <tbody>
           {% for s in c.studies %}
           <tr>
-            <td class="study"><a href="{{ study_url(s.study_id) }}">{{ (s.title or s.name)|rich }}</a>{% if s.pmid %}<small>PMID {{ s.pmid }}</small>{% endif %}</td>
+            <td class="study"><a href="{{ study_url(s.study_id) }}">{{ (s.title or s.name)|rich }}</a>{{ sandbox_badge(s.origin) }}{% if s.pmid %}<small>PMID {{ s.pmid }}</small>{% endif %}</td>
             <td class="num">{{ s.year or '' }}</td>
             <td class="num">{{ s.n_experiments }}</td>
             <td class="num">{{ s.n_signatures }}</td>
