@@ -94,7 +94,7 @@ function picker(root) {
       const found = await res.json();
       if (mine === seq && document.activeElement === input) show(found, q);
     } catch {
-      if (mine === seq) problem.textContent = "The search did not work. Keep what you typed: saving looks it up too.";
+      if (mine === seq) problem.textContent = "The search did not work or took too long. Try again, or keep what you typed: saving looks it up too.";
     }
   };
   input.addEventListener("input", () => {

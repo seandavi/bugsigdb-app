@@ -58,7 +58,7 @@ class Controls(HTMLParser):
 async def test_saving_an_untouched_form_changes_nothing(monkeypatch):
     """For real studies of BugSigDB: 1 in 25 of them, or as many as EVERY says (1: all, a few minutes)."""
     async def no_match(db, names):
-        return [{"input": n, "status": "none", "candidates": []} for n in names]
+        return [{"input": n, "status": "none", "candidates": [], "cut": False} for n in names]
 
     async def no_lists(db):
         return {}
@@ -172,7 +172,7 @@ def test_merge_keeps_mine_where_it_is_what_was_shown_as_theirs():
 
 async def test_a_name_without_an_id_keeps_its_exact_text(monkeypatch):
     async def no_match(db, names):
-        return [{"input": n, "status": "none", "candidates": []} for n in names]
+        return [{"input": n, "status": "none", "candidates": [], "cut": False} for n in names]
 
     monkeypatch.setattr(curate_forms.vocab, "match_taxa", no_match)
     name = "g__Unknown|s__Unknown species"

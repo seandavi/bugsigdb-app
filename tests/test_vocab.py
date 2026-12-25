@@ -383,3 +383,24 @@ async def test_allowed_most_used_first(db):
         await vocab.allowed(db, "nonsense")
     fields = {r["field"] for r in await db.fetch("select distinct field from vocab.allowed")}
     assert fields <= records.STUDY_FIELDS.keys() | records.EXPERIMENT_FIELDS.keys()
+
+
+async def test_no_time_to_look_for_similar_names(db, monkeypatch):
+    monkeypatch.setattr(vocab, "NEAR_SECONDS", 0)
+    known, typo = await vocab.match_taxa(db, ["Firmicutes", "Bacilus"])
+    assert (known["status"], known["candidates"][0]["tax_id"], known["cut"]) == ("synonym", 1239, False)
+    assert (typo["status"], typo["candidates"], typo["cut"]) == ("none", [], True)
+    monkeypatch.undo()
+    [typo] = await vocab.match_taxa(db, ["Bacilus"])  # the connection still works
+    assert typo["candidates"] and not typo["cut"]
+
+
+async def test_a_slow_search_is_stopped(db, monkeypatch):
+    async def slow(db, *_):
+        await db.fetch("select pg_sleep(30)")
+    monkeypatch.setattr(vocab, "NEAR_SECONDS", 0.3)
+    monkeypatch.setattr(vocab, "_search_taxa", slow)
+    async with asyncio.timeout(5):
+        assert [r["cut"] for r in await vocab.match_taxa(db, ["Bacilus", "Firmicutes", "Clostridum"])] == [True, False, True]
+        assert await db.fetchval("select count(*) from pg_stat_activity where query like '%pg_sleep(30)%' "
+                                 "and state = 'active' and pid <> pg_backend_pid()") == 0

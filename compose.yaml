@@ -3,6 +3,7 @@
 services:
   db:
     image: postgres:17
+    command: postgres -c shared_buffers=2GB  # room for the names the forms search, see `just vocab`
     environment:
       POSTGRES_DB: bsdb
       POSTGRES_USER: bsdb

@@ -4,10 +4,15 @@ Every function takes an asyncpg pool or connection first. n_used counts the BugS
 listed the term or taxon itself (not its descendants) when `just vocab` last ran.
 """
 
+import asyncio
 import re
 from collections import defaultdict
 from difflib import SequenceMatcher
 from typing import Any
+
+# How long `match_taxa` may look for names like the ones nobody knows. In memory each takes about 0.05 s; from a busy
+# disk it can be 10 s, and a pasted list has dozens.
+NEAR_SECONDS = 4
 
 # Strain and specimen codes are most of NCBI's names: the typo scan skips them unless the query has a digit too
 TAXON_TYPOS = "norm !~ '[0-9]'"  # vocab_load builds a partial index on exactly this
@@ -183,12 +188,12 @@ def _rank_fits(hint: str | None, rank: str) -> bool:
 
 
 async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
-    """One {input, status, candidates} per line of a pasted list, in order. Candidates are as in `search_taxa`.
+    """One {input, status, candidates, cut} per line of a pasted list, in order. Candidates are as in `search_taxa`.
 
     status: exact (scientific name or current ID), synonym (other name or merged ID), ambiguous (several
     taxa), none. For exact and synonym, candidates[0] is the match; any others are alternatives the form must
     show: other taxa known by the same name (`matched`), except animals and plants. For ambiguous and none,
-    a person has to choose.
+    a person has to choose. `cut`: there was no time left to look for similar names (NEAR_SECONDS for the whole list).
 
     A name of another rank than its prefix says, or whose nearest pasted ancestor that NCBI knows is not above
     it, is never a match, only a suggestion. Ancestors further up are not held against it: papers carry old
@@ -217,6 +222,7 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
         return True  # nothing above it that NCBI knows
 
     out = []
+    deadline = asyncio.get_running_loop().time() + NEAR_SECONDS
     for line, (hint, tries, above) in zip(names, parsed, strict=True):
         hits = sorted(next((known[t].values() for t in tries if t in known), ()),
                       key=lambda h: (h["loose"], not _rank_fits(hint, h["rank"]), not h["is_label"],
@@ -228,14 +234,20 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
         status = "none" if not best else "ambiguous" if len(best) > 1 else "exact" if best[0]["is_label"] else "synonym"
         found = [{k: h[k] for k in ("tax_id", "name", "rank", "n_used")}
                  | {"matched": None if h["is_label"] else h["hit"]} for h in (best + others or hits)]
+        near, cut = [], False
         if not best and tries and isinstance(tries[-1], str):
+            try:
+                async with asyncio.timeout_at(deadline):
+                    near = await _search_taxa(db, tries[-1], 60, "true", "n_used")
+            except TimeoutError:
+                cut = True
             seen = {c["tax_id"] for c in found}
             # a pasted name is whole, so the closest one comes first, not the ones that start with it as in a search:
             # for "Bacilus" that is Bacillus, not the phages NCBI files under "Bacilus phage ..."
-            near = [c for c in await _search_taxa(db, tries[-1], 60, "true", "n_used") if c["tax_id"] not in seen]
+            near = [c for c in near if c["tax_id"] not in seen]
             found += sorted(near, reverse=True, key=lambda c: SequenceMatcher(
                 None, tries[-1], norm(c["matched"] or c["name"])).ratio())[:5]
-        out.append({"input": line, "status": status, "candidates": found})
+        out.append({"input": line, "status": status, "candidates": found, "cut": cut})
     groups = iter(await _with_groups(db, [c for m in out for c in m["candidates"]]))
     return [m | {"candidates": [next(groups) for _ in m["candidates"]]} for m in out]
 
