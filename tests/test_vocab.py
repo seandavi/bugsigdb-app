@@ -29,6 +29,7 @@ TAXA = [
     (2, 131567, "domain", "Bacteria"),
     (1239, 2, "phylum", "Bacillota", ("synonym", "Firmicutes")),
     (1386, 1239, "genus", "Bacillus"),
+    (2884425, 1, "species", "Whyphyvirus", ("synonym", "Bacilus phage WhyPhy")),
     (1496, 1239, "species", "Clostridioides difficile",
      ("synonym", "Clostridium difficile (Hall and O'Toole 1935) Prevot 1938 (Approved Lists 1980)"),
      ("includes", "Clostridium sp. HMSC19D05")),
@@ -247,6 +248,11 @@ async def test_match_taxa(db):
         ("exact", [216851]), ("exact", [853]), ("exact", [1386]), ("ambiguous", [1386, 55087]), ("synonym", [1239]),
         ("synonym", [1496]), ("synonym", [853]), ("none", [1496]), ("exact", [853]), ("none", [853]),
         ("none", []), ("none", [])]
+
+
+async def test_a_misspelled_name_suggests_the_closest_one_first(db):
+    (status, found), = await matches(db, "Bacilus")
+    assert (status, found[0]) == ("none", 1386)
 
 
 async def test_a_match_must_agree_with_the_pasted_lineage(db):

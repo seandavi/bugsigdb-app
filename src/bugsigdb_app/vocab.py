@@ -6,6 +6,7 @@ listed the term or taxon itself (not its descendants) when `just vocab` last ran
 
 import re
 from collections import defaultdict
+from difflib import SequenceMatcher
 from typing import Any
 
 # Strain and specimen codes are most of NCBI's names: the typo scan skips them unless the query has a digit too
@@ -214,7 +215,11 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
                  | {"matched": None if h["is_label"] else h["hit"]} for h in (best + others or hits)]
         if not best and tries and isinstance(tries[-1], str):
             seen = {c["tax_id"] for c in found}
-            found += [c for c in await search_taxa(db, tries[-1], 5) if c["tax_id"] not in seen]
+            # a pasted name is whole, so the closest one comes first, not the ones that start with it as in a search:
+            # for "Bacilus" that is Bacillus, not the phages NCBI files under "Bacilus phage ..."
+            near = [c for c in await search_taxa(db, tries[-1], 60) if c["tax_id"] not in seen]
+            found += sorted(near, reverse=True, key=lambda c: SequenceMatcher(
+                None, tries[-1], norm(c["matched"] or c["name"])).ratio())[:5]
         out.append({"input": line, "status": status, "candidates": found})
     return out
 
