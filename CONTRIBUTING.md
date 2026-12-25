@@ -40,6 +40,9 @@ Data fixed upstream shows up here after the next load.
 
 - `src/bugsigdb_app/load.py` fetches the exports and builds the database in a staging schema,
   then swaps it in. Data shaping and quirks of the exports live here.
+- `src/bugsigdb_app/curation.py` (drafts, review, publishing), `checks.py` (what is wrong with a record) and
+  `records.py` (a study as one document) are the start of curating studies in the app: see
+  [docs/design/curation.md](docs/design/curation.md).
 - `src/bugsigdb_app/queries.py` holds every read query. The HTML pages, the REST API and the
   MCP tools all call these functions, so a new capability usually starts here.
 - `src/bugsigdb_app/app.py` (REST + MCP) and `web.py` + `templates/` (HTML) are thin layers on top.
