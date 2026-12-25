@@ -21,6 +21,8 @@ apart from the sandbox label (`study.origin`).
 
 **Labeling.** A query that shows or counts studies also says which are sandbox ones (`queries.SANDBOX`). The export
 (`export.py`) follows `rebuild`: a published study's rows replace BugSigDB's rows of the same ID.
+It is made once per rebuild, on the first request, and downloads share the bytes; the ID (OID) of `bsdb.study`, which
+every rebuild creates anew, says whether they are still current.
 
 **One rebuild path, one lock.** Fetching stores source data; `rebuild()` then takes a Postgres advisory
 lock, reads the source rows and the published versions, builds, and swaps, in one transaction. Approval

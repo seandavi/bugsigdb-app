@@ -5,6 +5,7 @@ import copy
 import itertools
 import os
 import re
+import threading
 from collections import Counter
 
 import asyncpg
@@ -26,7 +27,7 @@ from test_curation import (  # noqa: F401 (connect, db and pool are fixtures)
 )
 
 from bugsigdb_app import app as app_module
-from bugsigdb_app import curation
+from bugsigdb_app import curation, export
 from bugsigdb_app.load import LOCK, read_csv, rebuild, store_source
 from bugsigdb_app.records import HEADER, to_rows
 
@@ -51,6 +52,7 @@ async def client(pool, monkeypatch):  # noqa: F811
     """The app on the test database, without its lifespan (which the MCP server allows once per process)."""
     monkeypatch.setitem(app_module.state, "pool", pool)
     monkeypatch.setattr(app_module.app.state, "pool", pool, raising=False)
+    monkeypatch.setattr(export, "_building", asyncio.Lock())  # one that has been waited for belongs to its event loop
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app_module.app), base_url="http://test") as c:
         yield c
 
@@ -206,6 +208,13 @@ async def test_export_with_nothing_published_is_the_source_rows(db, client):  # 
     assert (await client.get("/export/full_dump.csv?origin=bugsigdb")).status_code == 422
 
 
+def test_export_quotes_a_bare_carriage_return():
+    """Python's csv writer does since 3.12.3, whatever its line ending is; unquoted, it would end the row."""
+    row = upstream("100", Title="one\rtwo")
+    text = export.to_csv("x", [row, row])
+    assert '"one\rtwo"' in text and "\r\n" not in text and read_csv(text) == [row, row]
+
+
 async def test_export_keeps_a_column_bugsigdb_adds(db, client):  # noqa: F811
     theirs = upstream("100") | {"New column": "x"}
     await load(db, theirs)
@@ -229,6 +238,30 @@ async def test_export_with_studies_published(db, client):  # noqa: F811
         "bsdb:200/1/1"]
 
 
+async def test_export_is_made_once_per_published_state(db, client, monkeypatch):  # noqa: F811
+    made, threads, build = [], set(), export.build
+
+    def counting(published, source, sandbox_only):
+        made.append((sandbox_only, len(published)))
+        threads.add(threading.current_thread())
+        return build(published, source, sandbox_only)
+
+    monkeypatch.setattr(export, "build", counting)
+    await load(db, upstream("100"))
+    plain = {"accept-encoding": "identity"}
+    downloads = await asyncio.gather(*(client.get(EXPORT, headers=plain if i % 2 else {}) for i in range(10)))
+    assert made == [(False, 0)] and threading.current_thread() not in threads
+    assert len({r.text for r in downloads}) == 1
+    assert [r.headers.get("content-encoding") for r in downloads] == ["gzip", None] * 5
+    await client.get(f"{EXPORT}?origin=sandbox")
+    await approved(db, "200")  # a rebuild by an approval, then one by a refresh
+    assert "bsdb:200/1/1" in (await client.get(EXPORT)).text and "bsdb:200/1/1" in (await client.get(EXPORT)).text
+    assert "bsdb:200/1/1" in (await client.get(f"{EXPORT}?origin=sandbox")).text
+    await load(db, upstream("100", Title="Theirs"))
+    assert "Theirs" in (await client.get(EXPORT)).text
+    assert made == [(False, 0), (True, 0), (False, 1), (True, 1), (False, 1)]
+
+
 async def answer(client, path: str) -> str:
     r = await client.get(path)
     assert r.status_code == 200, path
@@ -250,6 +283,7 @@ async def test_race_a_page_reads_one_snapshot(connect, client, monkeypatch, path
         return await fetch(self, *args, **kwargs)
 
     monkeypatch.setattr(asyncpg.Connection, "fetch", fetch_after_a_refresh)
+    export._exports.clear()  # so that it is read again
     during = await answer(client, path)
     await loading
     assert during == before != await answer(client, path)
