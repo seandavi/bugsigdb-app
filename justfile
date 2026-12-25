@@ -30,4 +30,4 @@ dev:
 
 test:
     uv run ruff check
-    uv run --group vocab pytest -q
+    uv run --group vocab pytest -q  # the browser tests need `uv run playwright install chromium` once

@@ -58,7 +58,7 @@ function picker(root) {
       const name = el("span", "lbl");
       name.append(el("span", ITALIC.includes(o.note) ? "it" : "", o.label));
       if (o.matched) name.append(el("small", "", " also called " + o.matched));
-      li.append(name, " ", el("span", "n", [o.note, o.n ? o.n.toLocaleString() + "×" : ""].filter(Boolean).join(" · ")));
+      li.append(name, " ", el("span", "n", [o.note, o.n ? `${o.n.toLocaleString()} use${o.n === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")));
       li.addEventListener("mousedown", (e) => { e.preventDefault(); take(o); });
       return li;
     }));

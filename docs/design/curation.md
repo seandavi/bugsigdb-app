@@ -89,9 +89,17 @@ experiment alone credits nobody on the signatures. The submitter, submission dat
 treat it that way, and it is saved as blank.
 
 **Modules.** `curation.py` owns states, versions and rules, with no HTTP. `checks.py` takes a record and
-returns findings (error or warning, with the path of the field). `curate_web.py` and templates are thin.
+returns findings (error or warning, with the path of the field). `curate_forms.py` reads a posted form onto a record.
+`curate_web.py` and templates are thin.
 Vocabularies (`vocab` schema) come from a separate load that uses `metacurator` and
 `bugsigdb-curation-tools` as pinned dependencies; the web image does not carry them.
+
+**Forms.** The study page shows everything; each experiment, and the paper, is edited on a page of its own, so the study
+with 200 experiments is as quick to edit as one with 2. A form posts all it has, and the server reads it onto the latest
+version: what was not touched keeps its exact text (tested on real studies of BugSigDB). If something is unclear (a term with
+several meanings, a pasted name) or refused, the answer is the same page with everything typed still in it, so the pages
+work without a script. `curate.js` adds picking while typing, sends forms without leaving the page, and keeps a copy of
+unsaved typing in the browser. After a save in another tab, the person sees what it changed before saving over it.
 
 **Known limits.** Publishing rebuilds the whole `bsdb` schema, a few seconds today, and
 someone who saves a draft meanwhile waits for it. Records are whole

@@ -11,12 +11,13 @@ import subprocess
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 import asyncpg
 import pytest
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 from test_curation import load, upstream
-from test_vocab import build_vocab, new_database
+from test_vocab import build_vocab, execute, new_database
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
 
@@ -26,7 +27,7 @@ from bugsigdb_app import papers
 
 PAPERS = {p: {"pmid": p, "doi": f"10.1234/{p}", "title": f"An invented paper about asthma, number {p}",
               "authors": "Nobody A., Noone B.C.", "journal": "Journal of invented results", "year": "2026", "keywords": None}
-          for p in ("90000001", "90000002", "90000003", "90000004")}
+          for p in ("90000001", "90000002", "90000003", "90000004", "90000005")}
 
 async def lookup(paper):
     if paper.get("pmid") == "90000009":
@@ -52,27 +53,32 @@ async def prepare(url: str) -> None:
 
 
 @pytest.fixture(scope="module")
-def site(tmp_path_factory):
-    """The address of an app of its own."""
+def database(tmp_path_factory):
     with new_database() as url:
         asyncio.run(prepare(url))
         build_vocab(tmp_path_factory.mktemp("vocab"), url)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        server = subprocess.Popen([sys.executable, "-c", SERVE, str(port)],
-                                  env=os.environ | {"DATABASE_URL": url, "CURATION": "1"})
-        try:
-            for _ in range(100):
-                try:
-                    urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz")
-                    break
-                except OSError:
-                    time.sleep(0.1)
-            yield f"http://127.0.0.1:{port}"
-        finally:
-            server.terminate()
-            server.wait()
+        yield url
+
+
+@pytest.fixture(scope="module")
+def site(database):
+    """The address of an app of its own."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = subprocess.Popen([sys.executable, "-c", SERVE, str(port)],
+                              env=os.environ | {"DATABASE_URL": database, "CURATION": "1"})
+    try:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz")
+                break
+            except OSError:
+                time.sleep(0.1)
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.terminate()
+        server.wait()
 
 
 @pytest.fixture(scope="module")
@@ -309,7 +315,7 @@ def test_without_script(site, browser):
     expect(page.locator("#experiment-1 summary")).to_contain_text("asthma")
 
 
-def test_correcting_a_bugsigdb_study(site, browser):
+def test_correcting_a_bugsigdb_study(site, database, browser):
     page = as_person(browser, site, "Ben")
     page.get_by_label("Start with the paper’s PMID or DOI").fill("https://pubmed.ncbi.nlm.nih.gov/100/")
     page.get_by_role("button", name="Find the paper").click()
@@ -320,4 +326,23 @@ def test_correcting_a_bugsigdb_study(site, browser):
     save(page)
     changed = page.locator("#changes")
     expect(changed).to_contain_text("What changed from BugSigDB’s version")
-    expect(changed.locator("dt")).to_have_text([re.compile("Signature 1, where in the paper")])
+    expect(changed.locator("dt")).to_have_text(["Signature 1, where in the paper"])
+    expect(page.get_by_text("BugSigDB has this study now, or changed it")).not_to_be_visible()
+    with ThreadPoolExecutor() as thread:  # Playwright runs a loop of its own in this one
+        thread.submit(asyncio.run, execute(database, "update bsdb.source_study set hash = 'x' where study_id = '100'")).result()
+    page.reload()
+    expect(page.get_by_text("BugSigDB has this study now, or changed it")).to_be_visible()
+    page.goto("/curate")
+    expect(page.get_by_role("link", name="Paper 100")).to_contain_text("Newer in BugSigDB")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_pages_fit_a_phone(site, browser, scheme):
+    page = as_person(browser, site, "Rex", viewport={"width": 360, "height": 740}, color_scheme=scheme)
+    paths = ["/curate", "/curate/new?paper=90000003"]
+    if scheme == "light":
+        start(page, "90000005")
+    paths += ["/curate/study/90000005", "/curate/study/90000005/paper", "/curate/study/90000005/experiment/new"]
+    for path in paths:
+        page.goto(path)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), path

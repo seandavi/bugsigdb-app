@@ -88,12 +88,12 @@
       <p class="hint">You can’t change it while it is in review.</p>
     </form>
     {% endif %}
-    {% if warnings and record.experiments %}<details class="problems"{{ ' open' if warnings|length < 6 }}><summary>{{ warnings|length }} to look at again <small>these do not stop you</small></summary><ul>{% for f in warnings %}{{ problem(f) }}{% endfor %}</ul></details>{% endif %}
+    {% if warnings and record.experiments %}<details class="problems"{{ ' open' if warnings|length < 11 }}><summary>{{ warnings|length }} to look at again <small>these do not stop you</small></summary><ul>{% for f in warnings %}{{ problem(f) }}{% endfor %}</ul></details>{% endif %}
   </section>
   {% elif study.state == 'submitted' %}
   <section class="panel next"><h2>Waiting for review</h2>
     <p>{% if can_review %}Compare it with the paper, <b>the direction of each signature first</b>. Then <a href="#decide">decide at the bottom of this page</a>.{% elif study.curator == who.name %}Someone else has to review it. It can’t be changed until then.{% else %}A reviewer has to look at it. You can read it and comment.{% endif %}</p>
-    {% if can_review and findings %}<details class="problems"{{ ' open' if findings|length < 6 }}><summary>The automatic checks found {{ findings|length }} to look at</summary><ul>{% for f in findings %}{{ problem(f) }}{% endfor %}</ul></details>{% endif %}
+    {% if can_review and findings %}<details class="problems"{{ ' open' if findings|length < 11 }}><summary>The automatic checks found {{ findings|length }} to look at</summary><ul>{% for f in findings %}{{ problem(f) }}{% endfor %}</ul></details>{% endif %}
   </section>
   {% else %}
   <section class="panel next"><h2>{{ study.curator }} is working on this</h2><p>Only {{ study.curator }} can change it. You can read it and comment.</p></section>

@@ -26,6 +26,10 @@
     </form>
   </section>
   {% else %}
+  {% if who.reviewer %}
+  <section ><h2>Waiting for your review</h2>
+    {{ table(studies|selectattr('state', 'equalto', 'submitted')|rejectattr('curator', 'equalto', who.name)|list, 'Nothing is waiting. Studies appear here when a curator sends them to review.') }}</section>
+  {% endif %}
   <h1 class="page-title">Curate a paper</h1>
   <section class="panel">
     <form action="/curate/new" class="start" data-busy="Looking up the paper. This can take a few seconds…">
@@ -37,10 +41,6 @@
     </form>
   </section>
   {% set mine = studies|selectattr('curator', 'equalto', who.name)|list %}
-  {% if who.reviewer %}
-  <section class="block"><h2>Waiting for your review</h2>
-    {{ table(studies|selectattr('state', 'equalto', 'submitted')|rejectattr('curator', 'equalto', who.name)|list, 'Nothing is waiting. Studies appear here when a curator sends them to review.') }}</section>
-  {% endif %}
   {% set back = mine|selectattr('state', 'equalto', 'returned')|list %}
   {% if back %}<section class="block"><h2>Sent back to you: read why, fix it, send it again</h2>{{ table(back, '') }}</section>{% endif %}
   <section class="block"><h2>Your drafts</h2>{{ table(mine|selectattr('state', 'equalto', 'draft')|list, 'You have no drafts. Start one with a PMID above.') }}</section>

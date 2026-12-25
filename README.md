@@ -83,7 +83,8 @@ BugSigDB + bugphyzz exports ──load.py──▶ Postgres (built in a staging 
 ```
 
 One FastAPI app, server-rendered HTML with one stylesheet and a small script (no frontend build),
-and `pg_trgm` for search. It is read-only by design: BugSigDB is the source of truth.
+and `pg_trgm` for search. It is read-only by design, except for the curation sandbox:
+BugSigDB is the source of truth.
 
 ## Run it locally
 
@@ -94,8 +95,13 @@ git clone https://github.com/seandavi/bugsigdb-app && cd bugsigdb-app
 just up      # Postgres + app in Docker; app on http://127.0.0.1:8042
 just load    # fetch the public exports and load them (~5 s)
 just vocab   # terms and taxa for curation forms (first run downloads ~0.8 GB, keeps ~4 GB in ~/.cache)
-just test
+just dev     # the app with auto-reload and the curation pages, on http://127.0.0.1:8043
+just test    # once before: uv run playwright install chromium
 ```
+
+**Curation pages** (a sandbox, see [the charter](docs/charter.md)) are at `/curate` when the app runs with
+`CURATION=1`, as `just dev` does. They need `just vocab`. There is no sign-in: whoever opens them picks one of four
+made-up people and can publish, so keep them off the public site.
 
 The public deployment runs from [`deploy/onclappc02/`](deploy/onclappc02/) (Docker Compose behind
 Traefik and Cloudflare); `just release` there rebuilds, reloads the data and restarts.

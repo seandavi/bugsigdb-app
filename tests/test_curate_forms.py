@@ -75,7 +75,7 @@ async def test_saving_an_untouched_form_changes_nothing(monkeypatch):
     request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b"",
                        "app": SimpleNamespace(state=SimpleNamespace(pool=None))})
     checked = 0
-    for study_id in list(rows)[::int(os.environ.get("EVERY", 25))]:
+    for study_id in list(rows)[::int(os.environ.get("EVERY", "25"))]:
         record, lineage = from_rows(rows[study_id])[study_id], lineages(rows[study_id])
         study = {"study_id": study_id, "record": record, "lineage": lineage, "latest_version": 1,
                  "versions": [{"record": record, "lineage": lineage}]}
