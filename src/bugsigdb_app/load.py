@@ -4,19 +4,23 @@ BugSigDB's full_dump has one row per signature, with its experiment and study
 columns repeated (and one row per experiment that has no signature yet). The
 loader splits that into study, experiment, signature and condition tables.
 
-Everything is built in a `staging` schema, then swapped in as `bsdb` in one
-transaction, so readers never see a half-loaded database.
+`main` fetches the exports, `store_source` keeps them whole, and `rebuild` turns
+them plus the studies published here (`curation`) into everything the site reads.
+It builds in a `staging` schema, then swaps that in as `bsdb` in one transaction,
+so readers never see a half-loaded database. Approving a study calls `rebuild` too.
 
     python -m bugsigdb_app.load
 """
 
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import os
 import re
 from collections import Counter, defaultdict
+from collections.abc import Container
 
 import asyncpg
 import httpx
@@ -78,7 +82,10 @@ create table taxon_ancestor (  -- closure: every (taxon, ancestor-or-self) pair
     depth integer not null,  -- 0 = self
     primary key (ancestor_id, tax_id)
 );
-create table study (study_id text primary key, {cols(STUDY_COLS)});
+create table study (
+    study_id text primary key, {cols(STUDY_COLS)},
+    origin text not null  -- 'bugsigdb', or 'sandbox' for a study published here
+);
 create table experiment (
     study_id text not null, experiment_id integer not null, {cols(EXPERIMENT_COLS)},
     primary key (study_id, experiment_id)
@@ -98,12 +105,25 @@ create table signature_taxon (
     tax_id integer not null,
     primary key (bsdb_id, tax_id)
 );
-create table source_row (  -- the public dump as fetched, so records can be read and the database rebuilt without it
+create table trait (like bsdb.source_trait);
+"""
+
+# The exports as fetched. `rebuild` moves these tables along unchanged, so it never needs to fetch.
+SOURCE_SCHEMA = """
+create schema if not exists bsdb;
+drop table if exists bsdb.source_row, bsdb.source_study, bsdb.source_trait;
+create table bsdb.source_row (  -- the public dump, one row per BSDB ID
     ord integer primary key,  -- place in the dump: ties between rows are settled by order
     bsdb_id text not null unique,
     row jsonb not null
 );
-create table trait (
+create table bsdb.source_study (  -- how a study curated here finds out that BugSigDB has, or changed, it
+    study_id text primary key,
+    hash text not null,  -- see content_hash
+    pmid text,
+    doi text
+);
+create table bsdb.source_trait (  -- all of bugphyzz: a study published here can bring in a taxon new to BugSigDB
     tax_id integer not null,
     attribute text not null,
     value text,
@@ -116,6 +136,22 @@ create table trait (
 );
 """
 
+
+def doi_key(column: str) -> str:
+    """SQL for a DOI without what people type around it (https://doi.org/10.1/x, 'doi: 10.1/x '), for comparing."""
+    return rf"lower(substring({column} from '10\..*\S'))"
+
+
+SOURCE_POST = f"""
+update bsdb.source_study set doi = {doi_key("doi")};
+create index on bsdb.source_trait (tax_id);
+"""
+
+# Left out when asking whether BugSigDB changed a study: these change in bulk, or by a review, with the study's
+# content untouched. 'Quality control tag' is not here, because it can say that a paper was retracted.
+PROVENANCE = {"Curation method", "Curation protocol", "submittedBy", "submissionDate", "Review state",
+              "Curated date", "Curator", "Revision editor", "State", "Reviewer"}
+
 POST = """
 -- trusted extension (PG13+): the database owner can create it. Lives in public so it survives the schema swap.
 create extension if not exists pg_trgm with schema public;
@@ -125,6 +161,7 @@ create index on taxon_ancestor (tax_id);
 create index on signature (study_id, experiment_id);
 create index on signature_taxon (tax_id);
 create index on experiment_condition (ontology_id);
+insert into trait select s.* from bsdb.source_trait s join taxon using (tax_id);
 create index on trait (tax_id);
 -- signature with its experiment and study columns, as the taxon card reads them
 create view signature_full as
@@ -166,6 +203,19 @@ create index on search_doc using gin (lower(text) public.gin_trgm_ops);
 create index on search_doc using gin (ids);
 """
 
+SWAP = """
+alter table bsdb.source_row set schema staging;
+alter table bsdb.source_study set schema staging;
+alter table bsdb.source_trait set schema staging;
+drop schema bsdb cascade;
+alter schema staging rename to bsdb;
+set local search_path to default;
+"""
+
+# Held to the end of the transaction by whatever changes `bsdb` or a study being curated, so they take turns.
+# Take it before any other lock.
+LOCK = "select pg_advisory_xact_lock(hashtext('bugsigdb_app.rebuild'))"
+
 COLUMNS = {"taxon": ["tax_id", "name", "rank", "parent_id"]}  # rest are computed
 
 
@@ -188,7 +238,7 @@ def parse_bsdb_id(bsdb_id: str) -> tuple[str, int, int | None]:
     return study, int(experiment), None if signature == "NA" else int(signature)
 
 
-def parse_conditions(names: str, ids: str) -> list[tuple[str, str]]:
+def parse_conditions(names: str | None, ids: str | None) -> list[tuple[str, str]]:
     """Aligned (ontology_id, name) pairs. Lists are joined by ',' with no space;
     a ', ' is part of a name ('Hepatitis, Alcoholic')."""
     if na(ids) is None:
@@ -233,8 +283,21 @@ def drop_duplicate_ids(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     return list(best.values())
 
 
-def build_bsdb(rows: list[dict[str, str]]) -> dict[str, list[tuple]]:
-    """Split full_dump rows into one record list per table."""
+def content_hash(rows: list[dict[str, str]]) -> str:
+    """Changes when what a study says changes: any column but PROVENANCE. Taxa count by their own ID (by their own
+    name if they have none), in any order, since their lineage text changes with the taxonomy."""
+    content = []
+    for r in sorted(rows, key=lambda r: r["BSDB ID"]):
+        names = (na(r["MetaPhlAn taxon names"]) or "").split(",")
+        ids = r["NCBI Taxonomy IDs"].split(";") if na(r["NCBI Taxonomy IDs"]) else [""] * len(names)
+        content.append({k: na(v) for k, v in r.items() if k not in PROVENANCE} | {
+            "NCBI Taxonomy IDs": sorted((i or n).rsplit("|", 1)[-1] for i, n in zip(ids, names, strict=True)),
+            "MetaPhlAn taxon names": None})
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+def build_bsdb(rows: list[dict[str, str]], sandbox: Container[str] = ()) -> dict[str, list[tuple]]:
+    """Split full_dump rows into one record list per table. `sandbox` has the IDs of studies published here."""
     taxa: dict[int, tuple] = {}
     studies: dict[str, tuple] = {}
     experiments: dict[tuple[str, int], tuple] = {}
@@ -244,7 +307,8 @@ def build_bsdb(rows: list[dict[str, str]]) -> dict[str, list[tuple]]:
     for r in rows:
         study_id, experiment_id, signature_id = parse_bsdb_id(r["BSDB ID"])
         # ponytail: first row wins for study and experiment columns (they never differ in the dump)
-        studies.setdefault(study_id, (study_id, *(na(r[c]) for c in STUDY_COLS.values())))
+        studies.setdefault(study_id, (
+            study_id, *(na(r[c]) for c in STUDY_COLS.values()), "sandbox" if study_id in sandbox else "bugsigdb"))
         if (study_id, experiment_id) not in experiments:
             experiments[study_id, experiment_id] = (
                 study_id, experiment_id, *(na(r[c]) for c in EXPERIMENT_COLS.values()))
@@ -290,14 +354,11 @@ def closure(taxa: list[tuple]) -> list[tuple[int, int, int]]:
     return out
 
 
-def build_traits(rows: list[dict[str, str]], keep: set[int]):
+def build_traits(rows: list[dict[str, str]]) -> list[tuple]:
     out = []
     for r in rows:
-        tax_id = int(r["NCBI_ID"])
-        if tax_id not in keep:
-            continue
         score = na(r["Score"])
-        out.append((tax_id, r["Attribute"], na(r["Attribute_value"]), na(r["Attribute_type"]),
+        out.append((int(r["NCBI_ID"]), r["Attribute"], na(r["Attribute_value"]), na(r["Attribute_type"]),
                     na(r["Evidence"]), na(r["Frequency"]), float(score) if score else None,
                     na(r["Attribute_source"]), na(r["Confidence_in_curation"])))
     return out
@@ -309,6 +370,51 @@ async def fetch(client: httpx.AsyncClient, url: str) -> str:
     return r.text
 
 
+async def store_source(conn: asyncpg.Connection, rows: list[dict[str, str]], traits: list[tuple]) -> None:
+    """Replace the stored exports. Call in one transaction with `rebuild`, so bad exports change nothing."""
+    await conn.execute(LOCK)
+    await conn.execute(SOURCE_SCHEMA)
+    await conn.copy_records_to_table("source_row", schema_name="bsdb", records=[
+        (i, r["BSDB ID"], json.dumps(r)) for i, r in enumerate(rows)])
+    studies = defaultdict(list)
+    for r in rows:
+        studies[parse_bsdb_id(r["BSDB ID"])[0]].append(r)
+    await conn.copy_records_to_table("source_study", schema_name="bsdb", records=[
+        (study_id, content_hash(rs), na(rs[0]["PMID"]), na(rs[0]["DOI"])) for study_id, rs in studies.items()])
+    await conn.copy_records_to_table("source_trait", schema_name="bsdb", records=traits)
+    await conn.execute(SOURCE_POST)
+
+
+async def rebuild(conn: asyncpg.Connection) -> dict[str, int]:
+    """Build `bsdb` from the stored exports and the studies published here, and swap it in. Returns rows per table."""
+    from bugsigdb_app import curation  # imports this module
+    from bugsigdb_app.records import to_rows
+
+    def build(source: list[asyncpg.Record], published: list[tuple[str, dict, dict]]) -> dict[str, list[tuple]]:
+        sandbox = {study_id for study_id, _, _ in published}
+        rows = [json.loads(r["row"]) for r in source if parse_bsdb_id(r["bsdb_id"])[0] not in sandbox]
+        rows += [row for _, record, lineage in published for row in to_rows(record, lineage)]
+        tables = build_bsdb(rows, sandbox)
+        tables["taxon_ancestor"] = closure(tables["taxon"])
+        return tables
+
+    async with conn.transaction():
+        await conn.execute(LOCK)
+        await conn.execute(curation.SCHEMA)
+        await conn.execute(curation.RECORD_OVERTAKEN)
+        source = await conn.fetch("select bsdb_id, row from bsdb.source_row order by ord")
+        # a second of pure Python: in a thread, so the web app keeps answering during an approval
+        tables = await asyncio.to_thread(build, source, await curation.published(conn))
+        await conn.execute("drop schema if exists staging cascade; create schema staging; set local search_path = staging")
+        await conn.execute(SCHEMA)
+        for table, records in tables.items():
+            await conn.copy_records_to_table(table, records=records, schema_name="staging",
+                                             columns=COLUMNS.get(table))
+        await conn.execute(POST)
+        await conn.execute(SWAP)
+        return {k: len(v) for k, v in tables.items()} | {"trait": await conn.fetchval("select count(*) from bsdb.trait")}
+
+
 async def main() -> None:
     async with httpx.AsyncClient(follow_redirects=True, timeout=120) as client:
         texts = await asyncio.gather(fetch(client, BSDB_DUMP),
@@ -317,25 +423,16 @@ async def main() -> None:
     rows = drop_duplicate_ids(dump)
     if len(rows) < len(dump):
         print(f"dropped {len(dump) - len(rows)} rows that repeat a BSDB ID")
-    tables = build_bsdb(rows)
-    tables["source_row"] = [(i, r["BSDB ID"], json.dumps(r)) for i, r in enumerate(rows)]
-    tables["taxon_ancestor"] = closure(tables["taxon"])
-    keep = {t[0] for t in tables["taxon"]}
-    tables["trait"] = [t for text in texts[1:] for t in build_traits(read_csv(text), keep)]
+    traits = [t for text in texts[1:] for t in build_traits(read_csv(text))]
 
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
     try:
         async with conn.transaction():
-            await conn.execute("drop schema if exists staging cascade; create schema staging; set search_path = staging")
-            await conn.execute(SCHEMA)
-            for table, records in tables.items():
-                await conn.copy_records_to_table(table, records=records, schema_name="staging",
-                                                 columns=COLUMNS.get(table))
-            await conn.execute(POST)
-            await conn.execute("drop schema if exists bsdb cascade; alter schema staging rename to bsdb")
+            await store_source(conn, rows, traits)
+            counts = await rebuild(conn)
     finally:
         await conn.close()
-    print(", ".join(f"{len(v)} {k}" for k, v in tables.items()))
+    print(", ".join(f"{n} {table}" for table, n in counts.items()))
 
 
 if __name__ == "__main__":
