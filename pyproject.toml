@@ -28,6 +28,11 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "ruff>=0.14",
 ]
+# `just vocab` only; the web image does not install these
+vocab = [
+    "bugsigdb-curation",
+    "metacurator",
+]
 
 [tool.ruff]
 line-length = 120
@@ -35,3 +40,7 @@ line-length = 120
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv.sources]
+metacurator = { git = "https://github.com/seandavi/metacurator", rev = "db6400a5bbc3cd65a75d706ab205ed2d60065779" }
+bugsigdb-curation = { git = "https://github.com/seandavi/bugsigdb-curation-tools", rev = "6b206db1825eeb2a92ecb5d70aadbcc93e105a66" }
