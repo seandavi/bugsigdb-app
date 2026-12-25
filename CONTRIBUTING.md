@@ -28,6 +28,10 @@ Data fixed upstream shows up here after the next load.
    just test
    ```
 
+   Working on several branches at once? In each worktree run `just env 1` (then 2, 3, …) before
+   `just up`: it gets its own containers, database and ports. `just reset` reloads the pinned data in
+   `snapshot.env`, which is also what CI tests against.
+
 4. Keep the change focused, add or update a test when you change logic (`tests/`), and check the
    pages you touched in a browser, light and dark, desktop and phone width.
 5. Open a pull request that says what changed and why, and links the issue (`Closes #123`).

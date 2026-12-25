@@ -1,0 +1,30 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_DB: bsdb, POSTGRES_USER: bsdb, POSTGRES_PASSWORD: bsdb}
+        ports: ["5442:5432"]
+        options: --health-cmd "pg_isready -U bsdb" --health-interval 2s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://bsdb:bsdb@127.0.0.1:5442/bsdb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: set -a && . ./snapshot.env && uv run python -m bugsigdb_app.load
+      - run: uv run pytest -q
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build .
