@@ -410,6 +410,8 @@ section[id] { scroll-margin-top: 120px; }
 /* --- curation (templates/curate, curate.js) --- */
 :root { --bad: #b42318; --bad-soft: #fdeceb; --warn-soft: #fbf3dc; --good-soft: #e0f3ec; }
 @media (prefers-color-scheme: dark) { :root { --bad: #ff9b91; --bad-soft: #3b1c1a; --warn-soft: #312a14; --good-soft: #12312b; } }
+@media not (prefers-color-scheme: dark) { .curate, .state { --up: #b53607; --down: #175cad; --pred: #705610; } }  /* readable as small text on their soft backgrounds */
+.whobar a, .curate :is(p, li, .actions) > a:not(.btn, .result) { text-decoration: underline; text-underline-offset: 2px; }
 .whobar { background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: .88rem; }
 .whobar .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1rem 1.5rem; padding: .45rem 0; }
 .whobar p { margin: 0; }

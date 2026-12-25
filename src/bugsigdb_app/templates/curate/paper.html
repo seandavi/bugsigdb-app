@@ -1,5 +1,5 @@
 {% extends "curate/layout.html" %}
-{% from "curate/_form.html" import field, refused, datalists, enter_saves, savebar, findings %}
+{% from "curate/_form.html" import field, refused, datalists, enter_saves, savebar %}
 {% block title %}{{ 'The paper' if study else 'Is this the paper?' }} · BugSigDB Explorer{% endblock %}
 {% block content %}
 {% set back = curate_url(study.study_id) if study else '/curate' %}

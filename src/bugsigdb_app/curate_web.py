@@ -164,7 +164,7 @@ def last_reviewed(study: dict[str, Any]) -> int | None:
 
 
 templates.env.globals.update(
-    taxon_name=taxon_name, sentence=sentence, shown=shown, STATES=STATES, PEOPLE=PEOPLE, LABELS=LABELS,
+    taxon_name=taxon_name, sentence=sentence, shown=shown, STATES=STATES, PEOPLE=PEOPLE,
     split_values=split_values, parse_conditions=parse_conditions, place=place, history=history, curation_on=True)
 templates.env.filters["when"] = lambda d: f"{d.day} {d:%B %Y, %H:%M} UTC"
 

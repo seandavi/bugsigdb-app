@@ -1,5 +1,5 @@
 {% extends "curate/layout.html" %}
-{% from "curate/_form.html" import field, refused, datalists, enter_saves, savebar, findings, picker %}
+{% from "curate/_form.html" import field, refused, datalists, enter_saves, savebar, findings %}
 {% block title %}{{ 'New experiment' if n == 'new' else 'Experiment ' ~ n }} · {{ study.study_id }} · BugSigDB Explorer{% endblock %}
 {% macro fields_of(list, class='') %}<div class="fields {{ class }}">{% for f in list %}{{ field(f, fields, found, asks, allowed) }}{% endfor %}</div>{% endmacro %}
 {% macro group(i) %}<span data-group="{{ i }}">{{ fields['group' ~ i] or 'group ' ~ i }}</span>{% endmacro %}
@@ -42,7 +42,7 @@
   </div>
   {{ field(source, s.fields, found, {}, {}, p ~ '.', path) }}
   <div class="field taxa" id="{{ p }}-taxa"{% if focus == p ~ '-taxa' %} tabindex="-1" data-focus{% endif %}>
-    <p class="label">Taxa <span data-count></span></p>
+    <p class="label">Taxa</p>
     {% if list %}
     <p class="tally{{ ' open' if open }}">{% if open %}<b>{{ open }} of {{ list|length }} still need{{ 's' if open == 1 }} your choice.</b> <a href="#{{ p }}-open">Go to the first</a>. The rest are matched.{% else %}All {{ list|length }} are matched to NCBI’s taxonomy.{% endif %} Untick one to take it out.</p>
     {% endif %}

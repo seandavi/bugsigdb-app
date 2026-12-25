@@ -81,7 +81,7 @@
   </ul>
   <div class="combo"><input type="text" id="{{ id }}" name="add.{{ name }}" value="{{ ask.text if ask else text }}" autocomplete="off" autocapitalize="none" spellcheck="false"{% if list %} list="{{ list }}"{% endif %} placeholder="{{ placeholder }}" aria-describedby="{{ id }}-help"></div>
   {% if ask %}
-  <div class="ask" role="group" aria-label="Which one do you mean?"{% if not ask.quiet %} data-focus tabindex="-1"{% endif %}>
+  <div class="ask" role="group" aria-label="Which one do you mean?" data-focus tabindex="-1">
     <input type="hidden" name="asked.{{ name }}" value="{{ ask.text }}">
     {% if ask.options %}<p><b>Which one is “{{ ask.text }}”?</b> Choose one, or type another name above.</p>
     {% for o in ask.options %}<label class="opt"><input type="radio" name="choose.{{ name }}" value="{{ o.value }}"> <span>{{ o.label }}</span>{% if o.matched %} <small>also called {{ o.matched }}</small>{% endif %} <small>{{ o.note }}</small></label>{% endfor %}
