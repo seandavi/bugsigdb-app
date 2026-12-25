@@ -1,14 +1,29 @@
-# Local dev against the compose Postgres
-export DATABASE_URL := env("DATABASE_URL", "postgresql://bsdb:bsdb@127.0.0.1:5442/bsdb")
+# Local dev against the compose Postgres. Ports and project name come from .env (see `just env`).
+set dotenv-load
+export COMPOSE_PROJECT_NAME := env("COMPOSE_PROJECT_NAME", "bugsigdb-dev")
+export DATABASE_URL := env("DATABASE_URL", "postgresql://bsdb:bsdb@127.0.0.1:" + env("DB_PORT", "5442") + "/bsdb")
+
+# Give this worktree its own containers, database and ports (n = 1..9; without it, the defaults apply)
+env n:
+    printf 'COMPOSE_PROJECT_NAME=bugsigdb-dev{{n}}\nDB_PORT=545{{n}}\nAPP_PORT=815{{n}}\nDEV_PORT=825{{n}}\n' > .env
 
 up:
-    docker compose -p bugsigdb-dev up -d --build
+    docker compose up -d --build --wait
+
+# Stop this worktree's environment and delete its database
+down:
+    docker compose down -v
 
 load:
-    docker compose -p bugsigdb-dev run --rm app /app/.venv/bin/python -m bugsigdb_app.load
+    uv run python -m bugsigdb_app.load
+
+# Reload the pinned data snapshot that CI uses
+reset:
+    set -a && . ./snapshot.env && uv run python -m bugsigdb_app.load
 
 dev:
-    uv run uvicorn bugsigdb_app.app:app --reload --port 8043
+    uv run uvicorn bugsigdb_app.app:app --reload --port ${DEV_PORT:-8043}
 
 test:
+    uv run ruff check
     uv run pytest -q

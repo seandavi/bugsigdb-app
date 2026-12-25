@@ -6,8 +6,8 @@ species. bsdb.taxon_ancestor (closure, self at depth 0) makes that one join.
 
 import math
 import re
-from urllib.parse import quote
 from typing import Any
+from urllib.parse import quote
 
 import asyncpg
 
@@ -301,7 +301,7 @@ async def get_condition(pool: asyncpg.Pool, ontology_id: str, taxa_limit: int = 
 
 
 SEARCH_KINDS = ("taxon", "condition", "study")
-BSDB_ID = re.compile(r"^bsdb:(?P<study>[^/]+)/(?P<experiment>\d+)(?:/(?P<signature>\d+))?$", re.I)
+BSDB_ID = re.compile(r"^bsdb:(?P<study>[^/]+)/(?P<experiment>\d+)(?:/(?P<signature>\d+))?$", re.IGNORECASE)
 
 
 def entity_url(kind: str, key: str) -> str:
