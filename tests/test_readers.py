@@ -137,7 +137,7 @@ async def test_lists_and_search(db, client):  # noqa: F811
     assert "2 sandbox studies curated on this site, not part of BugSigDB" in studies
     assert "New paper Sandbox, not BugSigDB" in studies and "corrected Sandbox, not BugSigDB" in studies
     assert "Paper 101 Sandbox" not in studies
-    assert "IBD 2 signatures from sandbox" in await page(client, "/conditions")
+    assert "IBD EFO:1 3 2 from sandbox 3 2 from sandbox 3 2 from sandbox" in await page(client, "/conditions")
     home = await page(client, "/")
     assert "Includes sandbox data, not part of BugSigDB: 2 signatures from 2 studies" in home
     assert "3 signatures · 3 studies 2 signatures from sandbox" in home
@@ -208,6 +208,8 @@ async def test_an_exact_id_says_whose_study_it_leads_to(db, client):  # noqa: F8
         assert (found["redirect"], found["origin"]) == (f"/study/{study_id}/experiment/1/signature/1", origin)
         r = await client.get(f"/search?q=bsdb:{study_id}/1/1")
         assert (r.status_code, r.headers["location"]) == (303, found["redirect"])
+    for missing in ("200/1/99", "200/99"):
+        assert (await client.get(f"/api/search?q=bsdb:{missing}")).json()["origin"] is None
     assert (await client.get("/api/search?q=paper")).json()["origin"] is None
 
 
@@ -245,7 +247,7 @@ async def test_a_condition_with_experiments_but_no_signatures(db, client):  # no
     found = await page(client, "/search?q=fatigue")
     assert "2 results for “fatigue” 2 from sandbox" in found and "Conditions 1 1 from sandbox" in found
     assert "Fatigue EFO:9 · 0 signatures 1 study from sandbox" in found
-    assert "Fatigue 1 study from sandbox EFO:9 1 2 0" in await page(client, "/conditions")
+    assert "Fatigue EFO:9 1 1 from sandbox 2 2 from sandbox 0" in await page(client, "/conditions")
 
 
 @needs_node

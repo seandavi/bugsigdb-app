@@ -8,6 +8,8 @@ deploy: env
 load:
     docker compose run --rm app /app/.venv/bin/python -m bugsigdb_app.load
 
+# If the running app is older than #20 (it predates the read lock), `docker compose stop` it first: its pages and the
+# load could deadlock, and Postgres would cancel one of them.
 # Schema-changing release: build, load with the new image, then restart (seconds of mismatch)
 release: env
     docker compose build

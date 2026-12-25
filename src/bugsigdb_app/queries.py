@@ -420,7 +420,12 @@ async def search(pool: asyncpg.Pool, q: str, per_kind: int = 5, kind: str | None
     if m := BSDB_ID.match(q):
         e = f"/study/{quote(m['study'], safe='')}/experiment/{m['experiment']}"
         out["redirect"] = e + (f"/signature/{m['signature']}" if m["signature"] else "")
-        for r in await _fetch(pool, "select origin from bsdb.study where study_id = $1", m["study"]):
+        for r in await _fetch(pool, """
+                select origin from bsdb.study st where study_id = $1 and exists (
+                    select 1 from bsdb.experiment e left join bsdb.signature s using (study_id, experiment_id)
+                    where e.study_id = $1 and e.experiment_id = $2::text::numeric
+                        and ($3::text is null or s.signature_id = $3::text::numeric))""",
+                              m["study"], m["experiment"], m["signature"]):
             out["origin"] = r["origin"]
         return out
     # numbers and IDs match exactly; free text matches by substring or similarity
