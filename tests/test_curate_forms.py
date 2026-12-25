@@ -144,6 +144,6 @@ def test_only_this_site_can_post_and_only_the_server_says_who():
 def test_the_public_site_has_no_curation_pages(monkeypatch):
     monkeypatch.delenv("CURATION", raising=False)
     from bugsigdb_app.app import app
-    with TestClient(app) as client:
-        assert client.get("/curate").status_code == 404
-        assert client.post("/curate/person", data={"person": "Ana"}).status_code == 404
+    client = TestClient(app)  # not started: its MCP server can only start once, in test_pages
+    assert client.get("/curate").status_code == 404
+    assert client.post("/curate/person", data={"person": "Ana"}).status_code == 404
