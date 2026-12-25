@@ -21,6 +21,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from collections.abc import Container
+from itertools import dropwhile
 
 import asyncpg
 import httpx
@@ -224,8 +225,9 @@ def na(v: str | None) -> str | None:
 
 
 def read_csv(text: str) -> list[dict[str, str]]:
-    """Both exports put a `# ...` provenance line above the header."""
-    return list(csv.DictReader(line for line in io.StringIO(text) if not line.startswith("#")))
+    """Both exports put a `# ...` provenance line above the header. Only above it: a line that starts with `#` further
+    down is part of a quoted field."""
+    return list(csv.DictReader(dropwhile(lambda line: line.startswith("#"), io.StringIO(text))))
 
 
 def parse_bsdb_id(bsdb_id: str) -> tuple[str, int, int | None]:
