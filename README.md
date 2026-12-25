@@ -46,6 +46,14 @@ claude mcp add --transport http bugsigdb https://bugsigdb-poc.cancerdatasci.org/
 Tools: `search`, `search_taxa`, `get_taxon`, `search_studies`, `get_study`, `get_experiment`,
 `get_signature`, `search_conditions`, `get_condition`.
 
+## Sandbox studies
+
+Studies curated on this site, to try out a curation process, are **not part of BugSigDB**. Pages label them
+and say how many of a count they are; the API and MCP give `origin` (`bugsigdb` or `sandbox`) and
+`n_sandbox` or `n_sandbox_*` beside counts. `GET /export/full_dump.csv` is BugSigDB plus those published, in the columns of
+BugSigDB's `full_dump.csv` (the first line, a `#` comment, names the sandbox study IDs);
+`?origin=sandbox` gives them alone.
+
 ## Data, and how to read it
 
 | Source | What | License |

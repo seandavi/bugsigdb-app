@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import taxname, rank, split, sig_url %}
+{% from "_macros.html" import taxname, rank, split, sig_url, sandbox_badge, sandbox_count, sandbox_split %}
 {% set up = t.signature_counts.get('increased', 0) %}
 {% set down = t.signature_counts.get('decreased', 0) %}
 {% block title %}{{ t.name }} · BugSigDB Explorer{% endblock %}
-{% block description %}{{ t.name }} ({{ t.rank or 'taxon' }}, NCBI {{ t.tax_id }}): {{ t.n_signatures }} BugSigDB signatures from {{ t.n_studies }} studies — increased in {{ up }}, decreased in {{ down }}.{% endblock %}
+{% block description %}{{ t.name }} ({{ t.rank or 'taxon' }}, NCBI {{ t.tax_id }}): {{ t.n_signatures }} {{ '' if t.n_sandbox_signatures else 'BugSigDB ' }}signatures from {{ t.n_studies }} studies — increased in {{ up }}, decreased in {{ down }}.{% if t.n_sandbox_signatures %} {{ t.n_sandbox_signatures }} of the signatures are sandbox data, not part of BugSigDB.{% endif %}{% endblock %}
 {% block main %}
 <article class="card-page">
   <header class="taxon-head">
@@ -14,6 +14,8 @@
           <li aria-current="page">{{ taxname(t, link=false) }}</li>
         </ol>
       </nav>
+      {% if t.n_sandbox_signatures %}<p class="sbx-note" role="note"><b>Includes sandbox data, not part of BugSigDB:</b>
+        {{ t.n_sandbox_signatures|num }} of the {{ t.n_signatures|num }} signatures counted here {{ 'was' if t.n_sandbox_signatures == 1 else 'were' }} curated on this site.</p>{% endif %}
       <div class="taxon-title">
         <h1>{{ taxname(t, link=false) }}</h1>
         {{ rank(t.rank) }}
@@ -42,13 +44,13 @@
   <div class="wrap card-body">
     <section id="summary" class="tiles">
       <div class="tile">
-        <b>{{ t.n_signatures|num }}</b><span>signatures</span>
-        <small>{{ t.n_direct|num }} name {{ t.name }} itself{% if t.n_signatures > t.n_direct %}; the rest a subtaxon{% endif %}</small>
+        <b>{{ t.n_signatures|num }}</b><span>signatures</span>{{ sandbox_count(t.n_sandbox_signatures) }}
+        <small>{{ t.n_direct|num }} name {{ t.name }} itself{{ sandbox_count(t.n_sandbox_direct) }}{% if t.n_signatures > t.n_direct %}; the rest a subtaxon{% endif %}</small>
       </div>
-      <div class="tile"><b>{{ t.n_studies|num }}</b><span>studies</span></div>
+      <div class="tile"><b>{{ t.n_studies|num }}</b><span>studies</span>{{ sandbox_count(t.n_sandbox_studies) }}</div>
       <div class="tile tile-wide">
         <span>Direction in the case group</span>
-        {{ split(up, down) }}
+        {{ split(up, down) }}{{ sandbox_split(t) }}
         {% if up + down %}<small>{{ (100 * up / (up + down))|round|int }}% of directed signatures report an increase</small>{% endif %}
       </div>
       {% if t.body_sites %}
@@ -56,7 +58,7 @@
         <span>Body sites</span>
         <ul class="hbars">
           {% for b in t.body_sites[:5] %}
-          <li><span class="hbar-label">{{ b.body_site }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span></li>
+          <li><span class="hbar-label">{{ b.body_site }}</span><span class="hbar"><span style="width: {{ (100 * b.n / max_site)|round(1) }}%"></span></span><span class="hbar-n">{{ b.n|num }}</span>{% if b.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(b.n_sandbox_signatures) }}</span>{% endif %}</li>
           {% endfor %}
         </ul>
       </div>
@@ -77,7 +79,7 @@
           <span class="dv-bars">
             <span class="dv-side dv-down">{% if c.decreased %}<i>{{ c.decreased }}</i>{% endif %}<span class="bar" style="width: {{ (85 * c.decreased / scale)|round(1) }}%"></span></span>
             <span class="dv-side dv-up"><span class="bar" style="width: {{ (85 * c.increased / scale)|round(1) }}%"></span>{% if c.increased %}<i>{{ c.increased }}</i>{% endif %}</span>
-          </span>
+          </span>{% if c.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_split(c) }}{{ sandbox_count(c.n_sandbox_studies, 'study') }}</span>{% endif %}
         </li>
         {% endfor %}
       </ul>
@@ -115,7 +117,7 @@
       <div class="panel-head"><h2>Subtaxa</h2></div>
       <ul class="chips">
         {% for c in t.children %}
-        <li><a href="/taxon/{{ c.tax_id }}"><span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span><b>{{ c.n_signatures|num }}</b></a></li>
+        <li><a href="/taxon/{{ c.tax_id }}"><span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span><b>{{ c.n_signatures|num }}</b>{% if c.n_sandbox_signatures %}{{ sandbox_count(c.n_sandbox_signatures) }}{% endif %}</a></li>
         {% endfor %}
       </ul>
     </section>
@@ -150,7 +152,7 @@
               <td class="cmp"><span>{{ s.group1 or '?' }}</span> <small>vs</small> <span>{{ s.group0 or '?' }}</span></td>
               <td>{{ s.body_site or '' }}</td>
               <td class="study">
-                <a href="{{ sig_url(s.study_id, s.experiment_id, s.signature_id) }}" title="{{ (s.title or '')|striptags }}">{{ (s.title or s.study_id)|truncate(70)|rich }}</a>
+                <a href="{{ sig_url(s.study_id, s.experiment_id, s.signature_id) }}" title="{{ (s.title or '')|striptags }}">{{ (s.title or s.study_id)|truncate(70)|rich }}</a>{% if s.origin == 'sandbox' %}{{ sandbox_badge(s.origin) }}{% endif %}
                 <small>{{ s.year or '' }}{% if s.pmid %} · <a href="https://pubmed.ncbi.nlm.nih.gov/{{ s.pmid }}/">PubMed</a>{% endif %}</small>
               </td>
               {% if t.n_signatures > t.n_direct %}<td>{% if s.via_tax_id != t.tax_id %}<a class="tax" href="/taxon/{{ s.via_tax_id }}">{{ s.via_name }}</a>{% else %}<span class="muted tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</span>{% endif %}</td>{% endif %}

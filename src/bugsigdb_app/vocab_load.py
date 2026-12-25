@@ -31,7 +31,7 @@ from bugsigdb_curation.taxonomy.paths import default_cache_root, resolve_db_path
 from bugsigdb_curation.validate import default_schema_path
 from metacurator.grounding import LocalDuckDBBackend
 
-from bugsigdb_app.load import parse_conditions
+from bugsigdb_app.load import LOCK, parse_conditions
 from bugsigdb_app.vocab import PREFIX, TAXON_TYPOS, norm
 
 # metacurator's own default (the bbop-sqlite bucket) now answers 403
@@ -331,7 +331,9 @@ def allowed_rows(used: dict) -> list[tuple[str, str, int]]:
 async def main() -> None:
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
     try:
-        used = await usage(conn)
+        async with conn.transaction():
+            await conn.execute(LOCK)  # so that no rebuild replaces the tables halfway
+            used = await usage(conn)
         files = {name: ontology_file(default_cache_root() / "ontology", name) for name in ONTOLOGIES}
         terms, term_names = term_rows(used, *ontology_terms(files))
         taxa = taxon_rows(taxonomy_path(), used)

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import filterbox %}
+{% from "_macros.html" import filterbox, sandbox_count %}
 {% block title %}Conditions · BugSigDB Explorer{% endblock %}
 {% block main %}
 <div class="wrap page">
@@ -8,7 +8,7 @@
       <h1 class="page-title flush">Conditions <small>{{ conditions|length|num }}</small></h1>
       <div class="filters">{{ filterbox("Filter by name or ID…") }}</div>
     </div>
-    <p class="hint" data-count>Experimental factors and diseases (EFO, MONDO and other ontology terms) that BugSigDB experiments compare, by number of signatures.</p>
+    <p class="hint" data-count>Experimental factors and diseases (EFO, MONDO and other ontology terms) that BugSigDB experiments compare, by number of signatures.{% if conditions|sum(attribute='n_sandbox_signatures') or conditions|sum(attribute='n_sandbox_studies') %} Counts include sandbox data curated on this site, not part of BugSigDB, where marked.{% endif %}</p>
     <div class="table-wrap">
       <table class="sigs">
         <thead><tr><th scope="col">Condition</th><th scope="col">Ontology ID</th><th scope="col" class="num">Studies</th><th scope="col" class="num">Experiments</th><th scope="col" class="num">Signatures</th></tr></thead>
@@ -17,9 +17,9 @@
         <tr>
           <td><a href="/condition/{{ c.ontology_id|urlq }}">{{ c.name }}</a></td>
           <td class="muted mono">{{ c.ontology_id }}</td>
-          <td class="num">{{ c.n_studies|num }}</td>
-          <td class="num">{{ c.n_experiments|num }}</td>
-          <td class="num">{{ c.n_signatures|num }}</td>
+          <td class="num">{{ c.n_studies|num }}{{ sandbox_count(c.n_sandbox_studies) }}</td>
+          <td class="num">{{ c.n_experiments|num }}{{ sandbox_count(c.n_sandbox_experiments) }}</td>
+          <td class="num">{{ c.n_signatures|num }}{{ sandbox_count(c.n_sandbox_signatures) }}</td>
         </tr>
         {% endfor %}
         </tbody>

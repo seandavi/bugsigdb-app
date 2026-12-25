@@ -155,6 +155,7 @@ small { font-size: 0.8em; }
 .tcard-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 650; }
 .tcard-meta { color: var(--muted); font-size: .85rem; margin: .25rem 0 .7rem; }
 .connect { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.connect > * { min-width: 0; }  /* long curl lines scroll inside their box */
 .connect h3 { font-size: 1.05rem; margin-bottom: .3rem; }
 .connect p { margin: 0 0 .8rem; color: var(--muted); }
 pre { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; overflow-x: auto; margin: 0; line-height: 1.6; }
@@ -327,6 +328,18 @@ section[id] { scroll-margin-top: 120px; }
   .table-wrap { margin: 0 -1rem -1.1rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* sandbox data: the words say it; color and the dashed border only help to find it */
+.sbx { display: inline-block; font: 700 .72rem/1.5 var(--font); font-style: normal; letter-spacing: 0; text-transform: none; color: var(--pred); border: 1px dashed currentColor; border-radius: 6px; padding: 0 .4rem; vertical-align: middle; }
+.sbx-row { display: block; grid-column: 1 / -1; white-space: normal; }
+.sigs:not(.ctaxa) td .sbx { white-space: nowrap; }
+.suggest li:has(.sbx) { flex-wrap: wrap; }
+.suggest li:has(.sbx) .lbl { flex-basis: 100%; }
+@media (max-width: 560px) { .diverge .sbx-row { margin-bottom: .6rem; } }
+.sbx-note { margin: 0 0 1rem; padding: .7rem 1rem; max-width: 80ch; font-size: .95rem; border: 2px dashed var(--pred); border-radius: 10px; color: var(--text); background: color-mix(in srgb, var(--pred) 10%, transparent); }
+.sbx-note b { display: block; }
+.sbx-home { max-width: none; margin: 1rem auto 0; }
+.tile > .sbx { align-self: flex-start; color: var(--pred); font-size: .72rem; }
 
 /* --- study / experiment / signature / condition pages --- */
 .kicker { margin: 0 0 .35rem; color: var(--brand); font-size: .78rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }

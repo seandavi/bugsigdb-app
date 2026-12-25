@@ -28,6 +28,10 @@
   <div class="stat"><b>{{ stats.studies|num }}</b><span>studies</span></div>
   <div class="stat"><b>{{ stats.taxa_with_traits|num }}</b><span>taxa with traits</span></div>
 </section>
+{% if stats.n_sandbox_studies %}
+<p class="wrap sbx-note sbx-home" role="note"><b>Includes sandbox data, not part of BugSigDB:</b>
+  {{ stats.n_sandbox_signatures|num }} signatures from {{ stats.n_sandbox_studies|num }} stud{{ 'y' if stats.n_sandbox_studies == 1 else 'ies' }} curated on this site.</p>
+{% endif %}
 
 <section class="wrap block">
   <div class="block-head">
