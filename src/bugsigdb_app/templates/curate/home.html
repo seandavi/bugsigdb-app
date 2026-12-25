@@ -1,0 +1,54 @@
+{% extends "curate/layout.html" %}
+{% from "_macros.html" import study_url %}
+{% block title %}Curate · BugSigDB Explorer{% endblock %}
+{% macro table(rows, empty) %}
+{% if rows %}
+<ul class="results">
+  {% for s in rows %}
+  <li><a class="result" href="{{ curate_url(s.study_id) }}">
+    <span><span class="result-name">{{ (s.title or 'Untitled paper')|rich }}</span><br>
+      <span class="result-meta">{{ s.study_id }} · {{ s.curator }} · {{ s.updated_at|when }}</span></span>
+    <span><span class="state {{ s.state }}">{{ STATES[s.state] }}</span>{% if s.overtaken %} <span class="state overtaken">Newer in BugSigDB</span>{% endif %}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% else %}<p class="muted">{{ empty }}</p>{% endif %}
+{% endmacro %}
+{% block content %}
+<div class="wrap page curate">
+  {% if not who or next %}
+  <section class="panel" id="who">
+    <h1 class="page-title">Who are you today?</h1>
+    <p class="hint">These four people are made up, so that you can try both sides: one writes, another reviews.</p>
+    <form method="post" action="/curate/person" class="people">
+      <input type="hidden" name="next" value="{{ next }}">
+      {% for p in PEOPLE.values() %}<button class="btn" name="person" value="{{ p.name }}"><b>{{ p.name }}</b> <small>{{ 'reviewer' if p.reviewer else 'curator' }}</small></button>{% endfor %}
+    </form>
+  </section>
+  {% else %}
+  <h1 class="page-title">Curate a paper</h1>
+  <section class="panel">
+    <form action="/curate/new" class="start" data-busy="Looking up the paper. This can take a few seconds…">
+      <label for="paper"><b>Start with the paper’s PMID or DOI</b></label>
+      <p class="help" id="paper-help">The PMID is the number in the paper’s PubMed address. A PubMed or DOI link works too.</p>
+      <div class="row"><input type="text" id="paper" name="paper" value="{{ paper or '' }}" required autocomplete="off" aria-describedby="paper-help"> <button class="btn primary">Find the paper</button></div>
+      {% if problem %}<p class="finding error" role="alert">{{ problem }}</p>{% endif %}
+      <span class="status" role="status" data-status></span>
+    </form>
+  </section>
+  {% set mine = studies|selectattr('curator', 'equalto', who.name)|list %}
+  {% if who.reviewer %}
+  <section class="block"><h2>Waiting for your review</h2>
+    {{ table(studies|selectattr('state', 'equalto', 'submitted')|rejectattr('curator', 'equalto', who.name)|list, 'Nothing is waiting. Studies appear here when a curator sends them to review.') }}</section>
+  {% endif %}
+  {% set back = mine|selectattr('state', 'equalto', 'returned')|list %}
+  {% if back %}<section class="block"><h2>Sent back to you: read why, fix it, send it again</h2>{{ table(back, '') }}</section>{% endif %}
+  <section class="block"><h2>Your drafts</h2>{{ table(mine|selectattr('state', 'equalto', 'draft')|list, 'You have no drafts. Start one with a PMID above.') }}</section>
+  {% set sent = mine|selectattr('state', 'in', ['submitted', 'published'])|list %}
+  {% if sent %}<section class="block"><h2>Your studies in review or published</h2>{{ table(sent, '') }}</section>{% endif %}
+  {% set others = studies|rejectattr('curator', 'equalto', who.name)|list %}
+  {% if who.reviewer %}{% set others = others|rejectattr('state', 'equalto', 'submitted')|list %}{% endif %}
+  {% if others %}<details class="block"><summary>Everyone else’s studies ({{ others|length }})</summary>{{ table(others, '') }}</details>{% endif %}
+  {% endif %}
+</div>
+{% endblock %}

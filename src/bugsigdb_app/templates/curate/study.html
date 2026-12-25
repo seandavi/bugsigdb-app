@@ -1,0 +1,141 @@
+{% extends "curate/layout.html" %}
+{% from "curate/_form.html" import refused, facts as factlist, signature, versus, change_list %}
+{% block title %}{{ (record.fields.title or study.study_id)|striptags }} · Curate{% endblock %}
+{% set here = curate_url(study.study_id) %}
+{% set errors = findings|selectattr('level', 'equalto', 'error')|list %}
+{% set warnings = findings|selectattr('level', 'equalto', 'warning')|list %}
+{% set by_place = grouped(findings) %}
+{% set can_review = study.state == 'submitted' and who.reviewer and study.curator != who.name %}
+
+{% macro problem(f) %}{% set at = place(f.path) %}
+<li>{% if editable %}<a href="{{ here }}/{{ 'experiment/' ~ at.n if at.n else ('experiment/new' if f.path == 'experiments' else 'paper') }}">{{ at.label }}</a>{% else %}<b>{{ at.label }}</b>{% endif %}: {{ f.message }}</li>{% endmacro %}
+
+{% macro experiments(open) %}
+{% for e in record.experiments %}
+{% set own = grouped(findings, 'experiments/' ~ e.n ~ '/') %}{% set own = own.values()|sum(start=[]) %}
+{% set bad = own|selectattr('level', 'equalto', 'error')|list|length %}
+<details class="exp" id="experiment-{{ e.n }}"{{ ' open' if open or saved == e.n }}>
+  <summary>
+    <span class="exp-n">{{ e.n }}</span>
+    <span class="exp-what"><b>{{ versus(e) }}</b><small>{{ [shown('body_site', e.fields.body_site), shown('condition', e.fields.condition)]|select|join(' · ') }}</small></span>
+    <span class="exp-sum">{% for s in e.signatures %}<span class="dirb {{ {'increased': 'up', 'decreased': 'down'}.get(s.fields.direction, 'na') }}">{{ {'increased': '▲', 'decreased': '▼'}.get(s.fields.direction, '?') }} {{ s.taxa|length }}<span class="sr-only"> tax{{ 'on' if s.taxa|length == 1 else 'a' }} {{ s.fields.direction or 'without a direction' }}</span></span> {% else %}<span class="muted">no taxa yet</span> {% endfor %}
+      {% if bad %}<span class="state returned">{{ bad }} to fix</span>{% endif %}{% if own|length > bad %} <span class="state">{{ own|length - bad }} to check</span>{% endif %}</span>
+  </summary>
+  <div class="exp-body">
+    {% if editable %}<p class="actions"><a class="btn" href="{{ here }}/experiment/{{ e.n }}">Edit experiment {{ e.n }}</a> <a class="btn" href="{{ here }}/experiment/new?copy_of={{ e.n }}">Copy to a new experiment</a></p>{% endif %}
+    {% for s in e.signatures %}{{ signature(e, s, lineage) }}{% endfor %}
+    {{ factlist(e, where + groups[4:] + facts) }}
+    {% for f in own|sort(attribute='level') %}<p class="finding {{ f.level }}"><b>{{ 'Fix' if f.level == 'error' else 'Check' }}:</b> {{ f.message }}</p>{% endfor %}
+  </div>
+</details>
+{% endfor %}
+{% endmacro %}
+
+{% block content %}
+<header class="taxon-head">
+  <div class="wrap">
+    <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Your studies</a></li><li aria-current="page">{{ study.study_id }}</li></ol></nav>
+    <p class="kicker"><span class="state {{ study.state }}">{{ STATES[study.state] }}</span> {{ study.curator }} · version {{ study.latest_version }}</p>
+    <h1 class="doc-title">{{ (record.fields.title or 'Untitled paper')|rich }}</h1>
+    <p class="byline">{{ record.fields.authors|authors_short(6) }}</p>
+    <p class="taxon-ids"><span>{{ record.fields.journal or '' }} {{ record.fields.year or '' }}</span>
+      {% if record.fields.pmid %}<a href="https://pubmed.ncbi.nlm.nih.gov/{{ record.fields.pmid|urlq }}/">PubMed {{ record.fields.pmid }} ↗</a>{% elif record.fields.doi and record.fields.doi.startswith('10.') %}<a href="https://doi.org/{{ record.fields.doi }}">DOI ↗</a>{% endif %}
+      <span>Design: {{ shown('design', record.fields.design) or 'not given' }}</span>
+      {% if editable %}<a href="{{ here }}/paper">Edit the paper’s details</a>{% endif %}</p>
+  </div>
+</header>
+<div class="wrap card-body curate">
+  {% call refused(refusal) %}{% if errors %}<p>They are listed below.</p>{% else %}<p>Look at the study as it is now, then decide again. What you wrote is still in the box.</p>{% endif %}{% endcall %}
+  {% if saved is not none and not refusal %}<div class="notice good" role="status" tabindex="-1" data-focus><p><b>Saved{% if saved %} experiment {{ saved }}{% endif %}.</b> You can leave now and finish later: it is under “Your studies”.</p></div>{% endif %}
+
+  {% if study.overtaken %}
+  <div class="notice warn"><p><b>BugSigDB has this study now, or changed it, after this work started.</b>
+    {% if study.state == 'published' %}Readers see BugSigDB’s version, not this one. If something in it is still wrong, start a new correction: it begins with what BugSigDB has now.
+    {% else %}If this is approved, readers will still see BugSigDB’s version. First compare the two (if the PMID or DOI is mistyped, fixing it can be enough).{% endif %}
+    <a href="/study/{{ study.study_id|urlq }}">See the version readers see</a></p></div>
+  {% endif %}
+
+  {% if study.state == 'returned' %}
+  {% set last = study.events|selectattr('to_state', 'equalto', 'returned')|selectattr('from_state', 'equalto', 'submitted')|list|last %}
+  <div class="notice bad"><p><b>{{ last.actor }} sent this back</b> on {{ last.at|when }}:</p><blockquote>{{ last.comment }}</blockquote>
+    {% if editable %}<p>Fix it in the experiment or the paper’s details, save, then send it to review again.</p>{% endif %}</div>
+  {% endif %}
+
+  {% if study.state == 'published' %}
+  <section class="panel next">
+    <h2>{{ 'Published before' if study.overtaken else 'Published' }}</h2>
+    <p>{% if not study.overtaken %}<a class="btn primary" href="/study/{{ study.study_id|urlq }}">See it as readers do</a>{% endif %}</p>
+    <form method="post" action="/curate/correct"><p>Something wrong or missing? A correction starts a new draft; this version stays until the correction is approved.</p><button class="btn" name="study_id" value="{{ study.study_id }}">Correct this study</button> <span class="status" role="status" data-status></span></form>
+  </section>
+  {% elif editable %}
+  <section class="panel next">
+    {% if not record.experiments %}
+    <h2>Next: add the first comparison</h2>
+    <p>Find a table or figure in the paper that says which microbes differ between two groups.</p>
+    <p><a class="btn primary" href="{{ here }}/experiment/new">Add the first experiment</a></p>
+    {% endif %}
+    {% if errors and record.experiments %}
+    <h2>{{ errors|length }} to fix before review</h2>
+    <ul class="problems">{% for f in errors %}{{ problem(f) }}{% endfor %}</ul>
+    {% elif record.experiments %}
+    <h2>Ready to send to review</h2>
+    <form method="post" action="{{ here }}" data-keep="text">
+      <input type="hidden" name="last_event" value="{{ study.last_event or '' }}"><input type="hidden" name="version" value="{{ study.latest_version }}">
+      <div class="field"><label for="comment">Note to the reviewer <small>optional</small></label><textarea id="comment" name="comment" rows="2">{{ '\n' }}{{ comment }}</textarea></div>
+      <button class="btn primary" name="do" value="submit">Send to review</button> <span class="status" role="status" data-status></span>
+      <p class="hint">You can’t change it while it is in review.</p>
+    </form>
+    {% endif %}
+    {% if warnings and record.experiments %}<details class="problems"{{ ' open' if warnings|length < 6 }}><summary>{{ warnings|length }} to look at again <small>these do not stop you</small></summary><ul>{% for f in warnings %}{{ problem(f) }}{% endfor %}</ul></details>{% endif %}
+  </section>
+  {% elif study.state == 'submitted' %}
+  <section class="panel next"><h2>Waiting for review</h2>
+    <p>{% if can_review %}Compare it with the paper, <b>the direction of each signature first</b>. Then <a href="#decide">decide at the bottom of this page</a>.{% elif study.curator == who.name %}Someone else has to review it. It can’t be changed until then.{% else %}A reviewer has to look at it. You can read it and comment.{% endif %}</p>
+    {% if can_review and findings %}<details class="problems"{{ ' open' if findings|length < 6 }}><summary>The automatic checks found {{ findings|length }} to look at</summary><ul>{% for f in findings %}{{ problem(f) }}{% endfor %}</ul></details>{% endif %}
+  </section>
+  {% else %}
+  <section class="panel next"><h2>{{ study.curator }} is working on this</h2><p>Only {{ study.curator }} can change it. You can read it and comment.</p></section>
+  {% endif %}
+
+  {% if changed is not none %}
+  <section class="panel changes" id="changes">
+    <h2>What changed {% if base_event %}since {{ base_event.actor }} {{ 'sent it back' if base_event.to_state == 'returned' else 'approved it' }}{% else %}from BugSigDB’s version{% endif %}</h2>
+    <p class="hint">Version {{ base.n }} compared with version {{ study.latest_version }}.{% if base_event and base_event.comment %} {{ base_event.actor }} wrote: “{{ base_event.comment }}”{% endif %}</p>
+    {{ change_list(changed, lineage, where + groups + facts) }}
+  </section>
+  {% endif %}
+
+  <section class="panel">
+    {% if changed is not none and study.state == 'submitted' %}
+    <details><summary><h2>The whole study <small>{{ record.experiments|length }} experiment{{ 's' if record.experiments|length != 1 }}</small></h2></summary>{{ experiments(record.experiments|length < 4) }}</details>
+    {% else %}
+    <div class="panel-head"><h2>Experiments <small>{{ record.experiments|length }}</small></h2>{% if editable and record.experiments %}<a class="btn" href="{{ here }}/experiment/new">Add an experiment</a>{% endif %}</div>
+    {% if not record.experiments %}<p class="muted">None yet.</p>{% endif %}
+    {{ experiments(record.experiments|length < 4) }}
+    {% endif %}
+  </section>
+
+  {% if can_review %}
+  <section class="panel" id="decide">
+    <h2>Your decision</h2>
+    <form method="post" action="{{ here }}" data-keep="text">
+      <input type="hidden" name="last_event" value="{{ study.last_event or '' }}">
+      <div class="field"><label for="comment">What {{ study.curator }} should know</label><p class="help" id="comment-help">To send it back, say what is wrong and where, such as “Experiment 1, signature 2: Table 3 says lower, not higher”.</p>
+        <textarea id="comment" name="comment" rows="3" aria-describedby="comment-help">{{ '\n' }}{{ comment }}</textarea></div>
+      <p class="actions"><button class="btn" name="do" value="return">Send back to {{ study.curator }}</button> <button class="btn primary" name="do" value="approve" data-busy="Publishing. This takes a few seconds…">Approve and publish</button> <span class="status" role="status" data-status></span></p>
+    </form>
+  </section>
+  {% endif %}
+
+  <details class="panel"><summary>History and comments</summary>
+    <ol class="history">{% for h in history(study) %}<li><b>{{ h.who }}</b> {{ h.what }} <small>{{ h.at|when }}</small>{% if h.comment %}<blockquote>{{ h.comment }}</blockquote>{% endif %}</li>{% endfor %}</ol>
+    {% if not can_review %}
+    <form method="post" action="{{ here }}">
+      <input type="hidden" name="last_event" value="{{ study.last_event or '' }}">
+      <div class="field"><label for="remark">Add a comment</label><textarea id="remark" name="comment" rows="2"></textarea></div>
+      <button class="btn" name="do" value="comment">Comment</button> <span class="status" role="status" data-status></span>
+    </form>
+    {% endif %}
+  </details>
+</div>
+{% endblock %}

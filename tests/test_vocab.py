@@ -120,25 +120,29 @@ def new_database():
         asyncio.run(execute(server, f"drop database {name} with (force)"))
 
 
-@pytest.fixture(scope="module")
-def url(tmp_path_factory):
+def build_vocab(tmp, database_url):
+    """What `just vocab` does, from the tiny taxdump and ontologies. The database already has its `bsdb` schema."""
     from bugsigdb_curation.taxonomy.build import build_taxonomy_db
 
     from bugsigdb_app import vocab_load
 
-    tmp = tmp_path_factory.mktemp("vocab")
     write_taxdump(tmp)
     build_taxonomy_db(tmp, tmp / "taxonomy.duckdb", release="test", source="test", build_timestamp="test")
     (tmp / "ontology").mkdir()
     for name, statements in ONTOLOGIES.items():
         write_ontology(tmp / "ontology" / f"{name}.db", statements)
-    with new_database() as test_url, pytest.MonkeyPatch.context() as env:
-        env.setenv("DATABASE_URL", test_url)
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("DATABASE_URL", database_url)
         env.setenv("BUGSIGDB_CACHE_DIR", str(tmp))
         env.setenv("BUGSIGDB_TAXONOMY_DB", str(tmp / "taxonomy.duckdb"))
-        asyncio.run(execute(test_url, "create schema bsdb;" + load.SOURCE_SCHEMA + "set search_path = bsdb;" + load.SCHEMA + BSDB))
         asyncio.run(vocab_load.main())
-        env.undo()
+
+
+@pytest.fixture(scope="module")
+def url(tmp_path_factory):
+    with new_database() as test_url:
+        asyncio.run(execute(test_url, "create schema bsdb;" + load.SOURCE_SCHEMA + "set search_path = bsdb;" + load.SCHEMA + BSDB))
+        build_vocab(tmp_path_factory.mktemp("vocab"), test_url)
         yield test_url
 
 

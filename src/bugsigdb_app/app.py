@@ -122,6 +122,9 @@ app = FastAPI(
     lifespan=lifespan, docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.include_router(web.router)
+if os.environ.get("CURATION") == "1":  # off on the public site: anyone who can open these pages can publish
+    from bugsigdb_app import curate_web
+    app.include_router(curate_web.router)
 app.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
 
 

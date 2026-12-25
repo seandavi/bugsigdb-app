@@ -1,0 +1,23 @@
+{% extends "curate/layout.html" %}
+{% from "curate/_form.html" import refused %}
+{% block title %}Already here · BugSigDB Explorer{% endblock %}
+{% block content %}
+<div class="wrap page curate">
+  {{ refused(refusal) }}
+  {% if study %}
+  <h1 class="page-title">This paper is already being curated here</h1>
+  <section class="panel">
+    <p><b>{{ (study.record.fields.title or study_id)|rich }}</b></p>
+    <p>{{ study.curator }} has it. It is: {{ STATES[study.state]|lower }}.</p>
+    <p><a class="btn primary" href="{{ curate_url(study_id) }}">Open the study</a> <a href="/curate">Start with another paper</a></p>
+  </section>
+  {% else %}
+  <h1 class="page-title">BugSigDB already has this paper</h1>
+  <section class="panel">
+    {% if upstream %}<p><b>{{ (upstream.title or study_id)|rich }}</b><br><span class="muted">{{ upstream.authors|authors_short }} {{ upstream.journal or '' }} {{ upstream.year or '' }}</span></p>
+    <p><a href="/study/{{ study_id|urlq }}">See what BugSigDB says about it</a>. If something is wrong or missing, you can correct it: you get a copy to change, and a reviewer checks it before it shows here.</p>{% endif %}
+    <form method="post" action="/curate/correct"><button class="btn primary" name="study_id" value="{{ study_id }}">Correct this study</button> <a href="/curate">Start with another paper</a></form>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

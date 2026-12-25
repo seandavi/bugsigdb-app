@@ -1,0 +1,46 @@
+{% extends "curate/layout.html" %}
+{% from "curate/_form.html" import field, refused, datalists, enter_saves, savebar, findings %}
+{% block title %}{{ 'The paper' if study else 'Is this the paper?' }} · BugSigDB Explorer{% endblock %}
+{% block content %}
+{% set back = curate_url(study.study_id) if study else '/curate' %}
+{% set fold = not open_citation and not found.keys()|select('in', citation|map(attribute='key')|list)|list %}
+<form method="post" action="{{ back ~ '/paper' if study else '/curate/new' }}" class="curate" data-keep>
+  {{ enter_saves() }}
+  {% if study %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
+  <div class="wrap page">
+    {% if study %}<nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/curate">Your studies</a></li><li><a href="{{ back }}">{{ study.study_id }}</a></li><li aria-current="page">The paper</li></ol></nav>{% endif %}
+    <h1 class="page-title">{{ 'The paper' if study else ('Describe the paper' if problem else 'Is this the paper?') }}</h1>
+    {{ refused(refusal, since|default(none), study.lineage if study else {}) }}
+    {% if problem %}<div class="notice warn" role="alert"><p>{{ problem }}</p></div>{% endif %}
+    <section class="panel">
+      {% if fields.title %}
+      <p class="cite"><b>{{ fields.title|rich }}</b><br>{{ fields.authors|authors_short(6) }}<br><span class="muted">{{ fields.journal or '' }} {{ fields.year or '' }}{% if fields.pmid %} · PMID {{ fields.pmid }}{% endif %}{% if fields.doi %} · DOI {{ fields.doi }}{% endif %}</span></p>
+      {% endif %}
+      <details{{ ' open' if not fold }}><summary>{{ 'Correct the citation' if fields.title else 'Citation' }}</summary>
+        <div class="fields">{% for f in citation %}{{ field(f, fields, found, {}, allowed) }}{% endfor %}</div>
+      </details>
+    </section>
+    <section class="panel">
+      <div class="fields one">
+        {{ field(design, fields, found, {}, allowed) }}
+      </div>
+      <details class="help-list"><summary>Which design is it?</summary>
+        <dl>
+          <dt>case-control</dt><dd>People were chosen because they have the condition (cases) or do not (controls).</dd>
+          <dt>cross-sectional observational, not case-control</dt><dd>Different people compared at one point in time, not chosen for the condition.</dd>
+          <dt>prospective cohort</dt><dd>People with something in common are followed over time; some develop the condition, some do not.</dd>
+          <dt>time series / longitudinal observational</dt><dd>The same people are measured more than once, such as before and after an event.</dd>
+          <dt>randomized controlled trial</dt><dd>The researchers assign a treatment to people at random.</dd>
+          <dt>laboratory experiment</dt><dd>The researchers control what differs, often with mice or rats.</dd>
+          <dt>meta-analysis</dt><dd>The paper pools all available studies of a question.</dd>
+        </dl>
+      </details>
+    </section>
+    <details class="panel"{{ ' open' if fields.quality_control }}><summary>Known problems with this paper</summary>
+      <div class="fields one">{{ field(quality, fields, found, {}, allowed) }}</div>
+    </details>
+  </div>
+  {{ datalists([design, quality], allowed) }}
+  {{ savebar('Save the paper' if study else 'Start curating this paper', back) }}
+</form>
+{% endblock %}
