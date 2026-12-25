@@ -63,6 +63,14 @@ create table if not exists curation.event (  -- submission, return, approval, or
     at timestamptz not null default now(),
     primary key (study_id, id)
 );
+-- Only if it is missing: `alter table` keeps every reader of the table waiting until the rebuild is done.
+do $$ begin
+    if not exists (select from information_schema.columns where table_schema = 'curation' and table_name = 'study'
+                   and column_name = 'published_upstream_version') then
+        -- upstream_version of the overtaken publication that a correction is to replace, for when that is discarded
+        alter table curation.study add column published_upstream_version integer;
+    end if;
+end $$;
 """
 
 # BugSigDB wins: `overtaken` once it changed a study corrected here, or has a paper first curated here
@@ -160,7 +168,8 @@ async def start_correction(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, 
                         study_id, actor.name, n)
         if study is None or study["overtaken"]:
             await c.execute("""update curation.study set published_version = null, overtaken_at = null,
-                                   upstream_hash = $2, upstream_version = coalesce($3, upstream_version)
+                                   upstream_hash = $2, upstream_version = coalesce($3, upstream_version),
+                                   published_upstream_version = upstream_version
                                where study_id = $1""", study_id, *((upstream[0]["hash"], n) if upstream else (None, None)))
         await _add_version(c, actor, study_id, n, record, lineage)
         return await get(c, study_id)
@@ -246,7 +255,8 @@ async def discard(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id:
         await _add_version(c, actor, study_id, version + 1, json.loads(last["record"]), _lineage(last["lineage"]))
         study = await c.fetchrow("""
             update curation.study set latest_version = $2, published_version = $2,
-                overtaken_at = case when published_version is null then now() else overtaken_at end
+                overtaken_at = case when published_version is null then now() else overtaken_at end,
+                upstream_version = case when published_version is null then published_upstream_version else upstream_version end
             where study_id = $1 returning *""", study_id, version + 1)
         # `study` still has the draft's state, so the event says what it was
         return await _record_event(c, study, actor, "published", None)

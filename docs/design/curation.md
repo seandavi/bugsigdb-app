@@ -54,7 +54,7 @@ first. Readers wait for the swap alone, not for the build, and for any reader th
 
 | `curation` table | One row per | Holds |
 |---|---|---|
-| `study` | study being curated | study ID, state, curator, latest and published version, what it was based on, when BugSigDB overtook it |
+| `study` | study being curated | study ID, state, curator, latest and published version, what it was based on (and the overtaken publication it is to replace), when BugSigDB overtook it |
 | `version` | save | the whole record and the lineage of each of its taxa, author, time |
 | `event` | submission, return, approval, comment, discarded correction | who, when, from and to state, comment, version |
 
@@ -72,7 +72,7 @@ It is also the way out when BugSigDB overtook the draft: a new correction then s
 |---|---|
 | never published here | deleted, with its versions and events; it is no longer in the list, and anyone can start it again |
 | published here | published again: its last publication is copied to a new version, and an event says who discarded the draft. The draft's versions stay in the history |
-| published here, then overtaken by BugSigDB | the same, and still overtaken: readers keep seeing BugSigDB's |
+| published here, then overtaken by BugSigDB | the same, and still overtaken: readers keep seeing BugSigDB's. What the publication was based on is restored too, so a later correction credits the right people |
 
 The copy keeps the rule that a study in state published has its published version last. Nobody gets credit for it, and
 whoever wrote only the discarded draft can approve the next one. The site is not rebuilt, since nothing on it changes.
