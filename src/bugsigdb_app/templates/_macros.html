@@ -62,6 +62,11 @@
 {% if n %} <span class="sbx">{{ n|num }}{% if what %} {{ what if n == 1 else {'signature': 'signatures', 'study': 'studies'}[what] }}{% endif %} from sandbox</span>{% endif %}
 {%- endmacro %}
 
+{# beside an up/down split: which part of it #}
+{% macro sandbox_split(x) -%}
+{% if x.n_sandbox_signatures %} <span class="sbx">▲ {{ x.n_sandbox_increased|num }} ▼ {{ x.n_sandbox_decreased|num }} from sandbox</span>{% endif %}
+{%- endmacro %}
+
 {# at the head of a study, experiment or signature page #}
 {% macro sandbox_note(x) -%}
 {% if x.origin == 'sandbox' %}<p class="sbx-note" role="note">

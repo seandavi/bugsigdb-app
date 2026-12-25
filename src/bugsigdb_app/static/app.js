@@ -45,18 +45,21 @@ function suggest(input) {
       const r = await res.json();
       options = [];
       const items = [];
-      if (r.redirect) items.push(option(r.redirect, [el("span", "lbl", "Go to " + q)]));
+      if (r.redirect) items.push(option(r.redirect, [el("span", "lbl", "Go to " + q),
+        ...(r.origin === "sandbox" ? [el("span", "sbx", "Sandbox, not BugSigDB")] : [])]));
       for (const g of r.groups) {
         const head = el("li", "grp", `${LABELS[g.kind]} · ${g.total.toLocaleString()}`);
         head.setAttribute("role", "presentation");
+        if (g.n_sandbox) head.append(" ", el("span", "sbx", g.n_sandbox.toLocaleString() + " from sandbox"));
         items.push(head);
         for (const x of g.results) {
           // study titles may carry <i> markup; show them as plain text here
           const label = el("span", "lbl" + (x.kind === "taxon" && italic.has(x.sub) ? " it" : ""), x.label.replace(/<[^>]+>/g, ""));
           const extra = x.kind === "taxon" ? el("span", "rank rank-" + (x.sub || ""), x.sub || "")
             : el("span", "n", x.kind === "condition" ? x.key : (x.sub || ""));
-          const n = x.n_sandbox_signatures;
-          const sandbox = x.origin === "sandbox" ? "Sandbox, not BugSigDB" : n ? n.toLocaleString() + " from sandbox" : "";
+          const n = x.n_sandbox_signatures, m = x.n_sandbox_studies;
+          const sandbox = x.origin === "sandbox" ? "Sandbox, not BugSigDB" : n ? n.toLocaleString() + " from sandbox"
+            : m ? m.toLocaleString() + (m === 1 ? " study" : " studies") + " from sandbox" : "";
           items.push(option(x.url, [label, extra, ...(sandbox ? [el("span", "sbx", sandbox)] : []),
             el("span", "n", x.weight.toLocaleString() + " sig.")]));
         }

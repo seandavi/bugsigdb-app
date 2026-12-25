@@ -10,14 +10,14 @@
   </span>
   <span class="result-meta">
     {%- if x.kind == 'condition' %}<span class="mono">{{ x.key }}</span> · {% elif x.kind == 'study' and x.sub %}<i>{{ x.sub }}</i> · {% elif x.kind == 'taxon' %}NCBI {{ x.key }} · {% endif -%}
-    {{ x.weight|num }} signature{{ '' if x.weight == 1 else 's' }}{{ sandbox_count(x.n_sandbox_signatures) }}
+    {{ x.weight|num }} signature{{ '' if x.weight == 1 else 's' }}{{ sandbox_count(x.n_sandbox_signatures) if x.n_sandbox_signatures else sandbox_count(x.n_sandbox_studies, 'study') }}
   </span>
 </a>
 {%- endmacro %}
 {% block main %}
 <div class="wrap page">
   {% set total = r.groups|sum(attribute='total') %}
-  <h1 class="page-title">{{ total|num }} result{{ '' if total == 1 else 's' }} for “{{ q }}”</h1>
+  <h1 class="page-title">{{ total|num }} result{{ '' if total == 1 else 's' }} for “{{ q }}”{{ sandbox_count(r.groups|sum(attribute='n_sandbox')) }}</h1>
   <nav class="seg kindtabs" aria-label="Result type">
     <a href="/search?q={{ q|urlq }}"{% if not kind %} aria-current="page"{% endif %}>All</a>
     {% for k, label in KIND_LABELS.items() %}
@@ -28,7 +28,7 @@
 
   {% for g in r.groups %}
   <section class="rgroup">
-    {% if not kind %}<h2>{{ KIND_LABELS[g.kind] }} <small>{{ g.total|num }}</small></h2>{% endif %}
+    {% if not kind %}<h2>{{ KIND_LABELS[g.kind] }} <small>{{ g.total|num }}</small>{{ sandbox_count(g.n_sandbox) }}</h2>{% endif %}
     <ol class="results">
       {% for x in g.results %}<li>{{ hit(x) }}</li>{% endfor %}
     </ol>

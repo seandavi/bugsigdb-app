@@ -3,10 +3,13 @@
 import asyncio
 import copy
 import itertools
+import json
 import os
 import re
+import shutil
 import threading
 from collections import Counter
+from pathlib import Path
 
 import asyncpg
 import httpx
@@ -22,12 +25,14 @@ from test_curation import (  # noqa: F401 (connect, db and pool are fixtures)
     database_url,
     db,
     load,
+    new_record,
     pool,
     upstream,
+    with_taxa,
 )
 
 from bugsigdb_app import app as app_module
-from bugsigdb_app import curation, export
+from bugsigdb_app import curation, export, web
 from bugsigdb_app.load import LOCK, read_csv, rebuild, store_source
 from bugsigdb_app.records import HEADER, to_rows
 
@@ -112,7 +117,8 @@ async def test_taxon_and_condition_pages_say_how_many(db, client):  # noqa: F811
     await publish(db)
     taxon = await page(client, "/taxon/216851")
     for said in ("Includes sandbox data, not part of BugSigDB: 2 of the 3 signatures counted here were curated",
-                 "signatures 3 name Faecalibacterium itself 2 from sandbox", "3 studies 2 from sandbox", "New paper Sandbox, not BugSigDB",
+                 "signatures 2 from sandbox 3 name Faecalibacterium itself 2 from sandbox",
+                 "▲ 2 ▼ 1 ▲ 1 ▼ 1 from sandbox 67% of", "IBD 3 studies 2 from sandbox 1 2 ▲ 1 ▼ 1 from sandbox", "3 studies 2 from sandbox", "New paper Sandbox, not BugSigDB",
                  "Paper 100, corrected Sandbox, not BugSigDB"):
         assert said in taxon, said
     assert "Paper 101 Sandbox" not in taxon
@@ -161,21 +167,100 @@ async def test_api_fields(db, client):  # noqa: F811
         "100": "sandbox", "101": "bugsigdb", "200": "sandbox"}
     card = await get("/api/taxa/216851")
     assert (card["n_signatures"], card["n_sandbox_signatures"], card["n_sandbox_studies"]) == (3, 2, 2)
-    assert [c["n_sandbox_signatures"] for c in card["conditions"]] == [2]
+    counts = ("n_direct", "n_sandbox_direct", "n_increased", "n_sandbox_increased", "n_decreased", "n_sandbox_decreased")
+    assert [card[k] for k in counts] == [3, 2, 2, 1, 1, 1]
+    [on_card] = card["conditions"]
+    assert {k: v for k, v in on_card.items() if k.startswith("n_sandbox")} == {
+        "n_sandbox_signatures": 2, "n_sandbox_studies": 2, "n_sandbox_increased": 1, "n_sandbox_decreased": 1}
     assert {s["study_id"]: s["origin"] for s in card["signatures"]} == {
         "100": "sandbox", "101": "bugsigdb", "200": "sandbox"}
-    assert [t["n_sandbox_signatures"] for t in await get("/api/taxa?q=faecali")] == [2]
+    [taxon] = await get("/api/taxa?q=faecali")
+    assert [taxon[f"n_sandbox_{k}"] for k in ("signatures", "increased", "decreased")] == [2, 1, 1]
     condition = await get("/api/conditions/EFO:1")
     assert [condition[f"n_sandbox_{k}"] for k in ("studies", "experiments", "signatures")] == [2, 2, 2]
     assert {s["study_id"]: s["origin"] for s in condition["studies"]} == {
         "100": "sandbox", "101": "bugsigdb", "200": "sandbox"}
     assert {t["name"]: t["n_sandbox_signatures"] for t in condition["taxa"]} == {"Faecalibacterium": 2}
     [row] = await get("/api/conditions")
-    assert (row["n_sandbox_studies"], row["n_sandbox_signatures"]) == (2, 2)
+    assert [row[f"n_sandbox_{k}"] for k in ("studies", "experiments", "signatures")] == [2, 2, 2]
     groups = {g["kind"]: g["results"] for g in (await get("/api/search?q=paper"))["groups"]}
     assert {x["key"]: x["origin"] for x in groups["study"]} == {"100": "sandbox", "101": "bugsigdb", "200": "sandbox"}
     [hit] = (await get("/api/search?q=216851"))["groups"][0]["results"]
     assert hit["n_sandbox_signatures"] == 2
+
+
+async def suggestions(answer: str) -> list[str]:
+    """What the search box shows for an answer of /api/search, one string per line."""
+    script = await asyncio.create_subprocess_exec(
+        "node", Path(__file__).with_name("suggestions.cjs"), web.HERE / "static/app.js",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+    out, _ = await script.communicate(answer.encode())
+    return json.loads(out)
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+
+async def test_an_exact_id_says_whose_study_it_leads_to(db, client):  # noqa: F811
+    await publish(db)
+    for study_id, origin in (("200", "sandbox"), ("101", "bugsigdb"), ("300", None)):
+        found = (await client.get(f"/api/search?q=bsdb:{study_id}/1/1")).json()
+        assert (found["redirect"], found["origin"]) == (f"/study/{study_id}/experiment/1/signature/1", origin)
+        r = await client.get(f"/search?q=bsdb:{study_id}/1/1")
+        assert (r.status_code, r.headers["location"]) == (303, found["redirect"])
+    assert (await client.get("/api/search?q=paper")).json()["origin"] is None
+
+
+async def test_search_totals_say_how_many_are_from_the_sandbox(db, client):  # noqa: F811
+    await publish(db)
+    [group] = (await client.get("/api/search?q=paper&per_kind=1")).json()["groups"]
+    assert (group["total"], group["n_sandbox"]) == (3, 2)
+    assert [x["origin"] for x in group["results"]] == ["bugsigdb"]  # so nothing else says it
+    assert "3 results for “paper” 2 from sandbox" in await page(client, "/search?q=paper&kind=study")
+    # a taxon or condition that BugSigDB has too is not there because of the sandbox
+    for q, n in (("novelia", 1), ("faecali", 0), ("ibd", 0)):
+        assert [(g["total"], g["n_sandbox"]) for g in (await client.get(f"/api/search?q={q}")).json()["groups"]] == [(1, n)]
+
+
+async def publish_without_signatures(db) -> None:  # noqa: F811
+    """Study 300, with two experiments and no signature, on a condition of its own."""
+    record = with_taxa(new_record("300", title="Fatigue in mice"))
+    experiment = record["experiments"][0]
+    experiment["signatures"] = []
+    experiment["fields"] |= {"condition": "Fatigue", "condition_ids": "EFO:9"}
+    record["experiments"].append(copy.deepcopy(experiment) | {"n": 2})
+    await curation.start(db, ANA, "300", new_record("300"))
+    await curation.save(db, ANA, "300", record, 1, {})
+    s = await curation.submit(db, ANA, "300", None, 2)
+    await curation.approve(db, RITA, "300", s["last_event"])
+
+
+async def test_a_condition_with_experiments_but_no_signatures(db, client):  # noqa: F811
+    await publish(db)
+    await publish_without_signatures(db)
+    row = (await client.get("/api/conditions?q=fatigue")).json()[0]
+    assert [row[f"n_sandbox_{k}"] for k in ("studies", "experiments", "signatures")] == [1, 2, 0]
+    group = next(g for g in (await client.get("/api/search?q=fatigue")).json()["groups"] if g["kind"] == "condition")
+    assert (group["n_sandbox"], group["results"][0]["n_sandbox_studies"]) == (1, 1)
+    found = await page(client, "/search?q=fatigue")
+    assert "2 results for “fatigue” 2 from sandbox" in found and "Conditions 1 1 from sandbox" in found
+    assert "Fatigue EFO:9 · 0 signatures 1 study from sandbox" in found
+    assert "Fatigue 1 study from sandbox EFO:9 1 2 0" in await page(client, "/conditions")
+
+
+@needs_node
+async def test_suggestions_say_what_is_from_the_sandbox(db, client):  # noqa: F811
+    await publish(db)
+    await publish_without_signatures(db)
+
+    async def suggested(q: str) -> list[str]:
+        return await suggestions((await client.get(f"/api/search?per_kind=1&q={q}")).text)
+
+    assert await suggested("bsdb:200/1/1") == ["Go to typed Sandbox, not BugSigDB"]
+    assert await suggested("bsdb:101/1/1") == ["Go to typed"]
+    assert await suggested("paper") == [
+        "Studies · 3 2 from sandbox", "Paper 101 1 sig.", "All results for “typed” →"]
+    assert "Fatigue EFO:9 1 study from sandbox 0 sig." in await suggested("fatigue")
 
 
 async def test_mcp(db, client):  # noqa: F811

@@ -30,7 +30,7 @@ mcp = MCPServer(
     "A study's `origin` is 'bugsigdb' or 'sandbox', and so is that of everything in it. Sandbox data was curated on "
     "this site to try out curation: it is NOT part of BugSigDB, so say so whenever you report it. A sandbox study "
     "that corrects one of BugSigDB's has `original_url`, BugSigDB's own page of it. Counts include sandbox data; "
-    "`n_sandbox_studies`, `n_sandbox_experiments` and `n_sandbox_signatures` beside them say how much. "
+    "the `n_sandbox` or `n_sandbox_*` beside them says how much. "
     "Study IDs are usually PMIDs; signature IDs look like bsdb:<study>/<experiment>/<signature>. "
     "Data licenses: BugSigDB CC BY 4.0, bugphyzz CC BY-SA 4.0; attribute both when reusing results.",
 )
@@ -41,7 +41,7 @@ async def search(q: str, per_kind: int = 5, kind: str | None = None) -> dict[str
     """Search everything at once: taxa, conditions and studies by name, title, author, keyword, or by exact ID
     (NCBI tax ID, PMID, DOI or DOI prefix, EFO/MONDO ID). Tolerates typos. Results are grouped by kind,
     best group first, each with a total count. `kind` limits to one of taxon, condition, study.
-    A query like bsdb:<study>/<experiment>/<signature> returns a `redirect` path instead."""
+    A query like bsdb:<study>/<experiment>/<signature> returns a `redirect` path and that study's `origin` instead."""
     return await queries.search(pool(), q, min(per_kind, 50), kind)
 
 
@@ -122,7 +122,7 @@ app = FastAPI(
     description="Read-only access to BugSigDB signatures (CC BY 4.0, https://bugsigdb.org) and bugphyzz traits "
     "(CC BY-SA 4.0, https://github.com/waldronlab/bugphyzz), organized by taxon, study and condition. "
     "Studies with origin 'sandbox' were curated on this site and are NOT part of BugSigDB; counts include them, and "
-    "n_sandbox_* fields say how many. "
+    "n_sandbox and n_sandbox_* fields say how many. "
     "Source and issues: https://github.com/seandavi/bugsigdb-app",
     license_info={"name": "Code: MIT. Data: CC BY 4.0 (BugSigDB), CC BY-SA 4.0 (bugphyzz)",
                   "url": "https://github.com/seandavi/bugsigdb-app#license"},

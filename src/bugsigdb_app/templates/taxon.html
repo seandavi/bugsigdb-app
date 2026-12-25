@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import taxname, rank, split, sig_url, sandbox_badge, sandbox_count %}
+{% from "_macros.html" import taxname, rank, split, sig_url, sandbox_badge, sandbox_count, sandbox_split %}
 {% set up = t.signature_counts.get('increased', 0) %}
 {% set down = t.signature_counts.get('decreased', 0) %}
 {% block title %}{{ t.name }} · BugSigDB Explorer{% endblock %}
@@ -44,13 +44,13 @@
   <div class="wrap card-body">
     <section id="summary" class="tiles">
       <div class="tile">
-        <b>{{ t.n_signatures|num }}</b><span>signatures</span>
-        <small>{{ t.n_direct|num }} name {{ t.name }} itself{% if t.n_signatures > t.n_direct %}; the rest a subtaxon{% endif %}</small>{{ sandbox_count(t.n_sandbox_signatures) }}
+        <b>{{ t.n_signatures|num }}</b><span>signatures</span>{{ sandbox_count(t.n_sandbox_signatures) }}
+        <small>{{ t.n_direct|num }} name {{ t.name }} itself{{ sandbox_count(t.n_sandbox_direct) }}{% if t.n_signatures > t.n_direct %}; the rest a subtaxon{% endif %}</small>
       </div>
       <div class="tile"><b>{{ t.n_studies|num }}</b><span>studies</span>{{ sandbox_count(t.n_sandbox_studies) }}</div>
       <div class="tile tile-wide">
         <span>Direction in the case group</span>
-        {{ split(up, down) }}
+        {{ split(up, down) }}{{ sandbox_split(t) }}
         {% if up + down %}<small>{{ (100 * up / (up + down))|round|int }}% of directed signatures report an increase</small>{% endif %}
       </div>
       {% if t.body_sites %}
@@ -75,11 +75,11 @@
       <ul class="diverge">
         {% for c in t.conditions %}
         <li>
-          <span class="dv-label" title="{{ c.condition }}"><a href="/condition/{{ c.ontology_id|urlq }}">{{ c.condition }}</a><small>{{ c.studies }} stud{{ 'y' if c.studies == 1 else 'ies' }}</small></span>
+          <span class="dv-label" title="{{ c.condition }}"><a href="/condition/{{ c.ontology_id|urlq }}">{{ c.condition }}</a><small>{{ c.studies }} stud{{ 'y' if c.studies == 1 else 'ies' }}{{ sandbox_count(c.n_sandbox_studies) }}</small></span>
           <span class="dv-bars">
             <span class="dv-side dv-down">{% if c.decreased %}<i>{{ c.decreased }}</i>{% endif %}<span class="bar" style="width: {{ (85 * c.decreased / scale)|round(1) }}%"></span></span>
             <span class="dv-side dv-up"><span class="bar" style="width: {{ (85 * c.increased / scale)|round(1) }}%"></span>{% if c.increased %}<i>{{ c.increased }}</i>{% endif %}</span>
-          </span>{% if c.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(c.n_sandbox_signatures) }}</span>{% endif %}
+          </span>{% if c.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_split(c) }}</span>{% endif %}
         </li>
         {% endfor %}
       </ul>
