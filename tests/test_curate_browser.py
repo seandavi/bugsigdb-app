@@ -17,9 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 import asyncpg
 import pytest
 from playwright.sync_api import Browser, Locator, Page, Route, expect, sync_playwright
-from test_curation import load, upstream
+from test_curation import ANA, load, upstream
 from test_vocab import build_vocab, execute, new_database
 
+from bugsigdb_app import curation
 from bugsigdb_app.load import LOCK
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
@@ -816,6 +817,42 @@ def test_discarding_a_draft(site, browser):
     expect(old_tab.get_by_role("alert")).to_contain_text("This draft was discarded and started again")
     page.reload()
     expect(page.locator("#experiment-1 summary")).to_contain_text("vs Controls")
+
+
+@pytest.mark.parametrize("act, pmid", [("save", "90000028"), ("submit", "90000029")])
+def test_race_a_draft_discarded_and_started_again_while_it_is_sent(site, database, browser, act, pmid):
+    page = as_person(browser, site, "Ana")
+    draft(page, pmid)
+    if act == "save":
+        page.goto(f"/curate/study/{pmid}/experiment/1")
+        page.get_by_label("Group 0: the reference").fill("Old")
+    held = threading.Event()
+
+    async def start_again() -> None:
+        """What the other tab does, once the first has looked at the draft and waits for its turn."""
+        conn = await asyncpg.connect(database)
+        async with conn.transaction():
+            await conn.execute(LOCK)
+            held.set()
+            while not await conn.fetchval("select exists (select from pg_locks where locktype = 'advisory' and not granted)"):
+                await asyncio.sleep(0.05)
+            s = await curation.get(conn, pmid)
+            await curation.discard(conn, ANA, pmid, None, s["latest_version"])
+            record = s["record"] | {"fields": s["record"]["fields"] | {"title": "Started again"}}
+            await curation.start(conn, ANA, pmid, record | {"experiments": []})
+            await curation.save(conn, ANA, pmid, record, 1, s["lineage"])
+        await conn.close()
+
+    with ThreadPoolExecutor() as thread:
+        other = thread.submit(asyncio.run, asyncio.wait_for(start_again(), 30))
+        assert held.wait(10)
+        page.get_by_role("button", name="Save experiment" if act == "save" else "Send to review").click()
+        other.result()
+    expect(page.get_by_role("alert")).to_contain_text("This draft was discarded and started again")
+    page.goto(f"/curate/study/{pmid}")
+    expect(page.get_by_role("heading", name="Started again")).to_be_visible()
+    expect(page.locator("#experiment-1 summary")).to_contain_text("vs Controls")
+    expect(page.get_by_role("button", name="Send to review")).to_be_visible()
 
 
 def test_without_script(site, browser):

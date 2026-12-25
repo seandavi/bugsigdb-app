@@ -415,9 +415,9 @@ async def act(request: Request, study_id: str, who: Who, form: Posted):
             raise Stale(STARTED_AGAIN, [])
         match form.one("do"):
             case "submit":
-                await curation.submit(db, who, study_id, seen, start["n"], comment or None)
+                await curation.submit(db, who, study_id, seen, start["n"], comment or None, start["at"])
             case "discard":
-                if await curation.discard(db, who, study_id, seen, start["n"]) is None:
+                if await curation.discard(db, who, study_id, seen, start["n"], start["at"]) is None:
                     return RedirectResponse(f"/curate?discarded={quote(study_id)}", 303)
             case "return":
                 await curation.return_(db, who, study_id, seen, comment)
@@ -457,7 +457,8 @@ async def save_paper(request: Request, study_id: str, who: Who, form: Posted):
         refusal = CHOOSE
     elif form.one("do") != "restore":
         try:
-            await curation.save(db, who, study_id, now | paper, study["latest_version"], study["lineage"])
+            await curation.save(db, who, study_id, now | paper, study["latest_version"], study["lineage"],
+                                study["versions"][-1]["at"])
             return RedirectResponse(url(study_id) + _saved(study, start, 0), 303)
         except Stale:  # in this very moment
             return await save_paper(request, study_id, who, form)
@@ -562,7 +563,8 @@ async def save_experiment(request: Request, study_id: str, n: str, who: Who, for
             now[n] = done
         record = study["record"] | {"experiments": sorted(now.values(), key=lambda x: x["n"])}
         try:
-            await curation.save(db, who, study_id, record, study["latest_version"], await with_lineage(db, study, record))
+            await curation.save(db, who, study_id, record, study["latest_version"],
+                                await with_lineage(db, study, record), study["versions"][-1]["at"])
             return RedirectResponse(url(study_id) + _saved(study, start, number if do == "save" else 0), 303)
         except Stale:  # in this very moment
             return await save_experiment(request, study_id, n, who, form)

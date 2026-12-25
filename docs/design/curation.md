@@ -85,7 +85,8 @@ answer is a page with everything that was sent, which offers to be the first per
 
 **Stale actions fail.** A save names the version it started from, and a transition names the event it
 responds to. A submission names both, because a save in another tab is not an event. If either is no longer the latest, nothing changes and the person is told what happened since.
-The forms name a version by its number and time, because after a discard the same number can be another draft's.
+The forms name a version by its number and time, because after a discard the same number can be another draft's, and
+both are compared once the lock is held.
 
 **When upstream has the study too.** A correction remembers a hash of the upstream content it started from.
 It replaces the upstream study only while that is unchanged; once BugSigDB changes that study, or adds one with the
