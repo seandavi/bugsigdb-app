@@ -200,7 +200,7 @@ STUDY_SUMMARY = "select study_id, name, title, year, pmid, doi, journal, origin 
 
 # per-signature taxa, most-studied first
 SIGNATURE_TAXA = f"""
-    select st.bsdb_id, t.tax_id, t.name, t.rank, t.n_signatures, {N_SANDBOX_SIGNATURES}
+    select st.bsdb_id, t.tax_id, t.name, t.rank, st.n_listed, t.n_signatures, {N_SANDBOX_SIGNATURES}
     from bsdb.signature_taxon st join bsdb.taxon t using (tax_id) left join {SANDBOX_TAXA} using (tax_id)
     where st.bsdb_id = any($1::text[])
     order by st.bsdb_id, t.n_signatures desc, t.name
@@ -222,7 +222,7 @@ async def _taxa_for(c, bsdb_ids: list[str]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {i: {"taxa": [], "names_without_id": [], "n_without_id": 0} for i in bsdb_ids}
     for r in await c.fetch(SIGNATURE_TAXA, bsdb_ids):
         out[r["bsdb_id"]]["taxa"].append(
-            {k: r[k] for k in ("tax_id", "name", "rank", "n_signatures", "n_sandbox_signatures")})
+            {k: r[k] for k in ("tax_id", "name", "rank", "n_listed", "n_signatures", "n_sandbox_signatures")})
     for r in await c.fetch(
             "select bsdb_id, name from bsdb.signature_name where bsdb_id = any($1::text[]) order by name", bsdb_ids):
         out[r["bsdb_id"]]["names_without_id"].append(r["name"] or None)

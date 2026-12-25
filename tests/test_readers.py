@@ -150,6 +150,18 @@ async def test_names_without_an_id_are_shown_and_counted(db, client):  # noqa: F
     assert (await client.get("/taxon/216851")).status_code == 200
 
 
+async def test_a_taxon_listed_twice_says_so_and_counts_once(db, client):  # noqa: F811
+    await load(db, upstream("100", NCBI_Taxonomy_IDs=f"{FAECALI[0]};{FAECALI[0]}",
+                            MetaPhlAn_taxon_names=f"{FAECALI[1]},{FAECALI[1]}"), upstream("101"))
+    assert "1 taxon · Table 1 Faecalibacterium listed twice" in await page(client, "/study/100/experiment/1")
+    assert "Faecalibacterium genus listed twice 2" in await page(client, "/study/100/experiment/1/signature/1")
+    for study_id, n in (("100", 2), ("101", 1)):
+        [taxon] = (await app_module.get_signature(study_id, 1, 1))["taxa"]
+        assert taxon["n_listed"] == n
+    assert (await client.get("/api/taxa/216851")).json()["n_signatures"] == 2
+    assert "listed" not in await page(client, "/study/101/experiment/1")
+
+
 async def test_taxon_and_condition_pages_say_how_many(db, client):  # noqa: F811
     await publish(db)
     taxon = await page(client, "/taxon/216851")

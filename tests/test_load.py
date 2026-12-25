@@ -73,7 +73,7 @@ def test_build_bsdb_normalizes_rows():
         row("bsdb:1/2/NA", ids="NA", names="NA", Experiment="Experiment 2", Condition="Wrong", **{"EFO ID": "EFO:1"}),
     ])
     assert len(t["study"]) == 1 and len(t["experiment"]) == 2 and len(t["signature"]) == 2
-    assert t["signature_taxon"] == [("bsdb:1/1/1", 1760), ("bsdb:1/1/1", 1761), ("bsdb:1/1/2", 1760)]
+    assert t["signature_taxon"] == [("bsdb:1/1/1", 1760, 1), ("bsdb:1/1/1", 1761, 1), ("bsdb:1/1/2", 1760, 1)]
     assert {x[0]: x[3] for x in t["taxon"]} == {1783272: None, 201174: 1783272, 1760: 201174, 1761: 201174}
     assert t["condition"] == [("EFO:1", "IBD")]  # most common name wins over "Wrong"
     assert t["experiment_condition"] == [("1", 1, "EFO:1"), ("1", 2, "EFO:1")]

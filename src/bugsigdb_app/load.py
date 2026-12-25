@@ -104,6 +104,7 @@ create table signature (
 create table signature_taxon (
     bsdb_id text not null,
     tax_id integer not null,
+    n_listed integer not null default 1,  -- more if the signature lists the taxon again; every count takes it once
     primary key (bsdb_id, tax_id)
 );
 create table signature_name (  -- what a signature lists that has no NCBI ID: on its own pages only, in no count of taxa
@@ -325,7 +326,7 @@ def build_bsdb(rows: list[dict[str, str]], sandbox: Container[str] = ()) -> dict
     experiments: dict[tuple[str, int], tuple] = {}
     exp_conditions: set[tuple] = set()
     condition_names: dict[str, Counter] = defaultdict(Counter)
-    signatures, links, unlinked = [], set(), []
+    signatures, links, unlinked = [], Counter(), []
     for r in rows:
         study_id, experiment_id, signature_id = parse_bsdb_id(r["BSDB ID"])
         # ponytail: first row wins for study and experiment columns (they never differ in the dump)
@@ -349,7 +350,7 @@ def build_bsdb(rows: list[dict[str, str]], sandbox: Container[str] = ()) -> dict
                 # ponytail: first-seen name and parent win if exports disagree
                 taxa.setdefault(tax_id, (tax_id, name, rank, parent))
                 parent = tax_id
-            links.add((r["BSDB ID"], path[-1][0]))
+            links[r["BSDB ID"], path[-1][0]] += 1
         unlinked += [(r["BSDB ID"], name)
                      for name in parse_names_without_id(r["NCBI Taxonomy IDs"], r["MetaPhlAn taxon names"])]
     # an ID's display name is its most common one (a few rows pair IDs with the wrong name)
@@ -362,7 +363,7 @@ def build_bsdb(rows: list[dict[str, str]], sandbox: Container[str] = ()) -> dict
         "condition": conditions,
         "experiment_condition": sorted(exp_conditions),
         "signature": signatures,
-        "signature_taxon": sorted(links),
+        "signature_taxon": sorted((*link, n) for link, n in links.items()),
         "signature_name": unlinked,
     }
 

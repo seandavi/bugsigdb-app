@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, n_taxa, condition_chips, sandbox_note, sandbox_badge, sandbox_count %}
+{% from "_macros.html" import study_url, exp_url, sig_url, dirbadge, n_taxa, again, condition_chips, sandbox_note, sandbox_badge, sandbox_count %}
 {% set st = g.study %}{% set e = g.experiment %}
 {% block title %}{% if g.origin == 'sandbox' %}Sandbox: {% endif %}{{ g.name }}: {{ g.direction or '' }} in {{ e.group1 or 'group 1' }} · {{ (st.title or st.name)|striptags }}{% endblock %}
 {% block description %}{{ 'Sandbox signature, not part of BugSigDB:' if g.origin == 'sandbox' else 'BugSigDB signature' }} bsdb:{{ g.study_id }}/{{ g.experiment_id }}/{{ g.signature_id }}: {{ n_taxa(g) }} {{ g.direction or '' }} in {{ e.group1 or 'group 1' }} vs {{ e.group0 or 'group 0' }}.{% endblock %}
@@ -38,7 +38,7 @@
       {% if g.n_without_id %}<p class="hint">{{ g.n_without_id }} of the {{ n_taxa(g) }} {{ 'has' if g.n_without_id == 1 else 'have' }} no NCBI ID. {{ 'It is' if g.n_without_id == 1 else 'They are' }} listed last, and on no taxon page.</p>{% endif %}
       <ul class="taxlist">
         {% for x in g.taxa %}
-        <li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a>{% if x.rank %} <span class="rank rank-{{ x.rank }}">{{ x.rank }}</span>{% endif %}<span class="n">{{ x.n_signatures|num }}{% if x.n_sandbox_signatures %}{{ sandbox_count(x.n_sandbox_signatures) }}{% endif %}</span></li>
+        <li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a>{% if x.rank %} <span class="rank rank-{{ x.rank }}">{{ x.rank }}</span>{% endif %}{{ again(x) }}<span class="n">{{ x.n_signatures|num }}{% if x.n_sandbox_signatures %}{{ sandbox_count(x.n_sandbox_signatures) }}{% endif %}</span></li>
         {% endfor %}
         {% for name in g.names_without_id %}<li>{{ name or 'Name not given' }} <span class="noid">no NCBI ID</span></li>{% endfor %}
         {% if not g.taxa and not g.names_without_id %}<li class="muted">No taxa recorded.</li>{% endif %}
