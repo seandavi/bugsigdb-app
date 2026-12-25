@@ -1,5 +1,7 @@
+import httpx
 import pytest
 
+from bugsigdb_app import load
 from bugsigdb_app.load import (
     build_bsdb,
     closure,
@@ -116,3 +118,22 @@ def test_content_hash_of_several_rows():
 def test_read_csv_keeps_a_line_of_a_field_that_starts_with_a_hash():
     text = '# BugSigDB 2026, License: CC BY 4.0\nBSDB ID,Antibiotics exclusion\nbsdb:1/1/1,"none\n#0 days\n"\n'
     assert read_csv(text) == [{"BSDB ID": "bsdb:1/1/1", "Antibiotics exclusion": "none\n#0 days\n"}]
+
+
+async def test_fetch_tries_again_when_the_connection_drops(monkeypatch):
+    async def no_wait(_):
+        pass
+    monkeypatch.setattr(load.asyncio, "sleep", no_wait)
+
+    def server(drops: int) -> httpx.AsyncClient:
+        def answer(request):
+            nonlocal drops
+            drops -= 1
+            if drops >= 0:
+                raise httpx.RemoteProtocolError("peer closed connection")
+            return httpx.Response(200, text="data")
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+    assert await load.fetch(server(2), "https://example.org/x.csv") == "data"
+    with pytest.raises(httpx.RemoteProtocolError):
+        await load.fetch(server(3), "https://example.org/x.csv")

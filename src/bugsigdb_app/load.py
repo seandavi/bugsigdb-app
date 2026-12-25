@@ -374,7 +374,14 @@ def build_traits(rows: list[dict[str, str]]) -> list[tuple]:
 
 
 async def fetch(client: httpx.AsyncClient, url: str) -> str:
-    r = await client.get(url)
+    for left in (2, 1, 0):  # GitHub sometimes drops the connection partway through these files (up to 40 MB)
+        try:
+            r = await client.get(url)
+            break
+        except httpx.TransportError:
+            if not left:
+                raise
+            await asyncio.sleep(2)
     r.raise_for_status()
     return r.text
 
