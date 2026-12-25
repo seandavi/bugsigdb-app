@@ -162,7 +162,7 @@ def test_the_charter_tasks(site, browser):
     expect(ana.get_by_role("alert")).to_contain_text("Not saved yet: look at how the names you pasted were matched")
     two = ana.get_by_role("group", name="Signature 2")
     expect(two.get_by_label("Clostridioides difficile")).to_be_checked()
-    expect(two.get_by_text("you wrote “Clostridium difficile”")).to_be_visible()
+    expect(two.get_by_text("You wrote “Clostridium difficile”")).to_be_visible()
     expect(ana.get_by_label("Group 1: the group of interest")).to_have_value("Cases")
     save(ana)
     expect(ana.get_by_role("status").filter(has_text="Saved experiment 1")).to_be_visible()
@@ -251,12 +251,12 @@ def test_pasted_names_that_need_a_choice(site, browser):
     # keeping it is a choice
     page.get_by_role("link", name="Edit experiment 1").click()
     expect(tally).to_contain_text("1 of 5 still needs your choice")
-    odd.get_by_label("Keep the name: it has no NCBI ID").check()
+    odd.get_by_label("Keep the name as written, without an NCBI ID").check()
     save(page)
     expect(shown.get_by_text("No such thing at all (no NCBI ID)")).to_be_visible()
     expect(page.get_by_text("Some taxa have no NCBI ID")).to_be_visible()
     page.get_by_role("link", name="Edit experiment 1").click()
-    expect(odd.get_by_label("Keep the name: it has no NCBI ID")).to_be_checked()
+    expect(odd.get_by_label("Keep the name as written, without an NCBI ID")).to_be_checked()
     expect(tally).to_contain_text("4 of 5 are matched to NCBI’s taxonomy, 1 kept without an ID")
     # the picker tells namesakes apart too
     box = one.get_by_label("Or add one taxon")
@@ -265,6 +265,32 @@ def test_pasted_names_that_need_a_choice(site, browser):
     page.get_by_role("link", name="Leave without saving").click()
     page.get_by_role("button", name="Send to review").click()
     expect(page.get_by_role("heading", name="Waiting for review")).to_be_visible()
+
+
+def test_a_name_can_always_be_kept_as_written(site, browser):
+    page = as_person(browser, site, "Ben")
+    start(page, "90000022")
+    # one with suggestions, one with none, and one that matched under another name
+    add_experiment(page, higher="Faecalibacterium_2\nNo such thing\nClostridium difficile\n853", lower="g__Nitrospira")
+    one = signature(page, 1)
+    one.get_by_role("button", name="Match these names").click()
+    kept = "Keep the name as written, without an NCBI ID"
+    expect(one.get_by_role("group", name="Faecalibacterium_2").get_by_label("Faecalibacterium genus")).to_be_visible()
+    for name in ("Faecalibacterium_2", "No such thing", "Clostridium difficile"):
+        one.get_by_role("group", name=name).get_by_label(kept).check()
+    # and with the picker, which offers it last and never by itself
+    box = one.get_by_label("Or add one taxon")
+    for name in ("Bacillus_9", "Bacillus_10", "Xyzzy"):
+        box.fill(name)
+        option = page.get_by_role("option", name=f"{name} keep it as written, without an NCBI ID")
+        expect(option).to_have_attribute("aria-selected", "false")
+        option.click()
+        expect(one.get_by_role("checkbox", name=name)).to_be_checked()
+    save(page)
+    names = page.locator("#experiment-1 .names").first.locator("li")
+    expect(names).to_have_text([*(f"{n} (no NCBI ID)" for n in ("Faecalibacterium_2", "No such thing", "Clostridium difficile")),
+                                "Faecalibacterium prausnitzii", *(f"{n} (no NCBI ID)" for n in ("Bacillus_9", "Bacillus_10", "Xyzzy"))])
+    expect(page.get_by_role("button", name="Send to review")).to_be_visible()
 
 
 def test_the_term_picker_by_keyboard(site, browser):

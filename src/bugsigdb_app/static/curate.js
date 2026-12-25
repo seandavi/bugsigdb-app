@@ -34,7 +34,8 @@ function picker(root) {
   const take = (o) => {
     if (input.disabled) return;
     if ("single" in root.dataset) picked.replaceChildren();
-    const same = [...picked.querySelectorAll("input")].find((x) => x.value.split("|")[0] === o.value.split("|")[0] && !x.value.startsWith("|"));
+    const id = (v) => v.startsWith("keep|") ? v : v.split("|")[0];
+    const same = [...picked.querySelectorAll("input")].find((x) => id(x.value) === id(o.value) && !x.value.startsWith("|"));
     if (same) same.checked = true;
     else {
       const box = el("input");
@@ -51,6 +52,9 @@ function picker(root) {
     said.textContent = (same ? "Already there: " : "Added: ") + o.label;
   };
   const show = (found, q) => {
+    const none = !found.length;
+    // what separates taxa can't be in the name of one
+    if (kind === "taxon" && q && !/^[0-9]+$|[,;|]/.test(q)) found = [...found, { value: `keep|${q}`, label: q, note: "keep it as written, without an NCBI ID" }];
     options = found;
     list.replaceChildren(...found.map((o, i) => {
       const li = el("li");
@@ -65,9 +69,9 @@ function picker(root) {
     }));
     list.hidden = !found.length;
     input.setAttribute("aria-expanded", String(!!found.length));
-    problem.textContent = found.length || !q ? "" : `Nothing found for “${q}”. Try fewer letters or another name.`;
+    problem.textContent = !none || !q ? "" : `Nothing found for “${q}”. Try fewer letters or another name.`;
     said.textContent = found.length ? `${found.length} to choose from` : "";
-    mark(found.length && q ? 0 : -1);
+    mark(!none && q ? 0 : -1);
   };
   const search = async () => {
     clearTimeout(timer);

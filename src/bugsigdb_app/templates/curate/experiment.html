@@ -20,13 +20,21 @@
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.apart %}, {{ c.apart }}{% endif %}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'in ' ~ c.n_used ~ ' BugSigDB experiment' ~ ('s' if c.n_used != 1) if c.n_used else 'not in BugSigDB yet' }}</small></label>
     {% endfor %}
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="|{{ r.written }}"{{ ' checked' if r.undecided }}> <span>Decide later</span> <small>you can save the draft, but not send it to review</small></label>
-    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="keep|{{ r.written }}"{{ ' checked' if not r.tax_id and not r.undecided }}> <span>Keep the name: it has no NCBI ID</span></label>
+    <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="keep|{{ r.written }}"{{ ' checked' if not r.tax_id and not r.undecided }}> <span>Keep the name as written, without an NCBI ID</span></label>
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value=""> <span>Leave it out</span></label>
   </fieldset>
 </li>
+{% elif r.written and not r.written.isdecimal() %}
+{# matched under another name: only a suggestion, so what was written can be kept here too #}
+{% set x = taxon_name(r.tax_id, lineage) %}
+<li class="choice"><fieldset><legend>You wrote “{{ last_level(r.written) }}”</legend>
+  <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ r.tax_id }}|{{ r.written }}" checked> <span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% if x.rank %} <small>{{ x.rank }}</small>{% endif %}{% if r.tax_id in twice[s.n] %} <small class="aka">listed twice</small>{% endif %}</label>
+  <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="keep|{{ r.written }}"> <span>Keep the name as written, without an NCBI ID</span></label>
+  <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value=""> <span>Leave it out</span></label>
+</fieldset></li>
 {% else %}
 {% set x = taxon_name(r.tax_id, lineage) %}
-<li><label><input type="checkbox" name="{{ name }}" value="{{ r.tax_id }}|{{ r.written }}" checked> <span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% if x.rank %} <small>{{ x.rank }}</small>{% endif %}{% if r.written %} <small class="aka">you wrote “{{ r.written }}”: this is its name now</small>{% endif %}{% if r.tax_id in twice[s.n] %} <small class="aka">listed twice</small>{% endif %}</label></li>
+<li><label><input type="checkbox" name="{{ name }}" value="{{ r.tax_id }}|{{ r.written }}" checked> <span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% if x.rank %} <small>{{ x.rank }}</small>{% endif %}{% if r.written %} <small class="aka">you wrote “{{ r.written }}”</small>{% endif %}{% if r.tax_id in twice[s.n] %} <small class="aka">listed twice</small>{% endif %}</label></li>
 {% endif %}
 {% endmacro %}
 
