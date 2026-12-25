@@ -503,6 +503,7 @@ section[id] { scroll-margin-top: 120px; }
 .conflict { border: 0; border-top: 1px solid var(--line); margin: .5rem 0 0; padding: .5rem 0 0; min-width: 0; }
 .conflict legend { float: left; width: 100%; font-weight: 650; padding: 0; }
 .conflict .opt { clear: left; }
+.opt:not(:has(small)) { flex-wrap: nowrap; }
 .opt > span { min-width: 0; overflow-wrap: anywhere; }
 form[aria-busy] { cursor: progress; }
 form[aria-busy] :disabled { opacity: .6; cursor: progress; }

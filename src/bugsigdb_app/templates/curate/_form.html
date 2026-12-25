@@ -19,7 +19,7 @@
 </div>
 {% endif %}
 {% if since %}
-<details class="notice" role="status"><summary>Another tab saved changes here after you opened this page. {{ 'The others are' if conflicts else 'They are' }} in the form below, next to yours.</summary>{{ change_list(since, lineage) }}</details>
+<details class="notice"><summary>Another tab saved changes here after you opened this page. They are already in the form below{{ ', except where you have to choose' if conflicts }}.</summary>{{ change_list(since, lineage) }}</details>
 {% endif %}
 {%- endmacro %}
 

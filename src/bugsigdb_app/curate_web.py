@@ -1,7 +1,7 @@
 """Pages for curating a study: draft, check, submit, review, publish. Only served with CURATION=1.
 
 Thin over `curation` (rules), `checks` and `vocab`. A form holds one part of a study (its paper, or one experiment
-with its signatures) and posts all of it; the server reads it onto the latest version, and either saves or shows the
+with its signatures) and posts all of it; the server merges it with what was saved since, and either saves or shows the
 same page again with everything that was typed. Every page works without curate.js.
 """
 
