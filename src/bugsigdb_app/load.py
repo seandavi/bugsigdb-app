@@ -138,8 +138,8 @@ create table bsdb.source_trait (  -- all of bugphyzz: a study published here can
 
 
 def doi_key(column: str) -> str:
-    """SQL for a DOI without the prefixes people type (https://doi.org/10.1/x, 'doi: 10.1/x'), for comparing."""
-    return rf"lower(substring({column} from '10\..*'))"
+    """SQL for a DOI without what people type around it (https://doi.org/10.1/x, 'doi: 10.1/x '), for comparing."""
+    return rf"lower(substring({column} from '10\..*\S'))"
 
 
 SOURCE_POST = f"""
@@ -238,7 +238,7 @@ def parse_bsdb_id(bsdb_id: str) -> tuple[str, int, int | None]:
     return study, int(experiment), None if signature == "NA" else int(signature)
 
 
-def parse_conditions(names: str, ids: str) -> list[tuple[str, str]]:
+def parse_conditions(names: str | None, ids: str | None) -> list[tuple[str, str]]:
     """Aligned (ontology_id, name) pairs. Lists are joined by ',' with no space;
     a ', ' is part of a name ('Hepatitis, Alcoholic')."""
     if na(ids) is None:
@@ -284,13 +284,14 @@ def drop_duplicate_ids(rows: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def content_hash(rows: list[dict[str, str]]) -> str:
-    """Changes when what a study says changes: any column but PROVENANCE. Taxa count by their own ID (by name if
-    they have none), in any order, since their lineage text changes with the taxonomy."""
+    """Changes when what a study says changes: any column but PROVENANCE. Taxa count by their own ID (by their own
+    name if they have none), in any order, since their lineage text changes with the taxonomy."""
     content = []
     for r in sorted(rows, key=lambda r: r["BSDB ID"]):
-        paths = zip(r["NCBI Taxonomy IDs"].split(";"), r["MetaPhlAn taxon names"].split(","), strict=True)
+        names = (na(r["MetaPhlAn taxon names"]) or "").split(",")
+        ids = r["NCBI Taxonomy IDs"].split(";") if na(r["NCBI Taxonomy IDs"]) else [""] * len(names)
         content.append({k: na(v) for k, v in r.items() if k not in PROVENANCE} | {
-            "NCBI Taxonomy IDs": sorted(ids.rsplit("|", 1)[-1] or names for ids, names in paths),
+            "NCBI Taxonomy IDs": sorted((i or n).rsplit("|", 1)[-1] for i, n in zip(ids, names, strict=True)),
             "MetaPhlAn taxon names": None})
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 

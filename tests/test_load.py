@@ -88,6 +88,7 @@ UNRESOLVED = {"ids": "2|1239;", "names": "d__Bacteria|p__Bacillota,odd"}
 @pytest.mark.parametrize("changes, changed", [
     ({"Curation method": "Manual", "Reviewer": "Someone", "Review state": "Reviewed", "Curator": "X"}, False),
     ({"NCBI Taxonomy IDs": ";1239", "MetaPhlAn taxon names": "odd,p__Bacillota"}, False),  # lineage and order
+    ({"MetaPhlAn taxon names": "d__Bacteria|p__Bacillota,d__Bacteria|odd"}, False),  # also of a taxon without an ID
     ({"Quality control tag": "Retracted paper"}, True),
     ({"Title": "Other"}, True),
     ({"Abundance in Group 1": "decreased"}, True),
@@ -98,6 +99,12 @@ UNRESOLVED = {"ids": "2|1239;", "names": "d__Bacteria|p__Bacillota,odd"}
 def test_content_hash_ignores_provenance_and_lineage(changes, changed):
     old = row("bsdb:1/1/1", **UNRESOLVED)
     assert (content_hash([old | changes]) != content_hash([old])) == changed
+
+
+def test_content_hash_of_names_without_ids():
+    a, b = row("bsdb:1/1/1", ids="NA", names="d__Bacteria|odd,other"), row("bsdb:1/1/1", ids="NA", names="other,odd")
+    assert content_hash([a]) == content_hash([b]) != content_hash([row("bsdb:1/1/1", ids="NA", names="NA")])
+    assert build_bsdb([a])["signature_taxon"] == []
 
 
 def test_content_hash_of_several_rows():

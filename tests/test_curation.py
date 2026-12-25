@@ -154,7 +154,8 @@ async def test_a_pooled_connection_is_left_clean(pool):
 
 
 async def test_starting(db):
-    for record in (new_record("100"), new_record("200", pmid="100"), new_record("200", doi="https://doi.org/10.1/100")):
+    for record in (new_record("100"), new_record("200", pmid="100"), new_record("200", doi="https://doi.org/10.1/100"),
+                   new_record("200", doi="10.1/100 \n")):
         with pytest.raises(NotAllowed, match="as study 100"):
             await curation.start(db, ANA, record["study_id"], record)
     await curation.start(db, ANA, "200", new_record())
@@ -266,7 +267,8 @@ async def test_correcting_a_bugsigdb_study_until_bugsigdb_changes_it(db):
 
 
 @pytest.mark.parametrize("theirs", [
-    upstream("200"), upstream("201", PMID="200"), upstream("201", DOI="https://doi.org/10.1/NEW")])
+    upstream("200"), upstream("201", PMID="200"), upstream("201", DOI="https://doi.org/10.1/NEW"),
+    upstream("201", DOI="10.1/new ")])
 async def test_bugsigdb_overtakes_a_study_first_curated_here(db, theirs):
     await approved(db, doi="10.1/new")
     await load(db, upstream("100"))
@@ -274,6 +276,12 @@ async def test_bugsigdb_overtakes_a_study_first_curated_here(db, theirs):
     await load(db, upstream("100"), theirs)
     assert await db.fetchval("select count(*) from bsdb.study where origin = 'sandbox'") == 0
     assert [s["overtaken"] for s in await curation.queue(db)] == [True]
+
+
+async def test_a_study_with_a_doi_typed_with_a_trailing_space_is_overtaken(db):
+    await approved(db, doi="10.1/new ")
+    await load(db, upstream("100"), upstream("201", DOI="10.1/new"))
+    assert await db.fetchval("select count(*) from bsdb.study where origin = 'sandbox'") == 0
 
 
 async def test_queue_filters(db):
