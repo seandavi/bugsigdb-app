@@ -306,12 +306,13 @@ def merge(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any], fo
           typed: Typed) -> tuple[dict[str, Any], list[str]]:
     """A paper or an experiment with what changed from `base` to `mine` (the form) and to `theirs` (saved since), and
     the paths where both changed the same thing in different ways. There it has mine, and the person must choose: their
-    answer comes as `keep.<path>`, "mine" or "theirs", for each path the form lists as `conflict`."""
+    answer comes as `keep.<path>`, "mine" or "theirs", for each path the form lists as `conflict`. The page that asked was
+    opened from the version it showed as theirs, so that is `base` then: if `theirs` is another by now, it asks again."""
     answers = {path: form.one(f"keep.{path}") for path in form.get("conflict", [])}
     open_: list[str] = []
 
     def settle(path: str, b: Any, m: Any, t: Any, key: Any = lambda v: v) -> Any:
-        if answers.get(path) == "theirs" or key(m) in (key(b), key(t)):
+        if key(m) == key(t) or (key(t) if answers.get(path) == "theirs" else key(m)) == key(b):
             return t
         if key(t) != key(b) or answers.get(path) == "":
             open_.append(path)
@@ -329,6 +330,10 @@ def merge(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any], fo
 
     def signature(n: int, b: dict | None, m: dict | None, t: dict | None) -> dict[str, Any] | None:
         path = f"signatures/{n}"
+        if m and answers.get(path) == "theirs" and not (same(b, t) if b and t else b is t):  # it changed again
+            open_.append(path)
+            (typed.removed.add if t else typed.removed.discard)(n)
+            return t or m
         if m is None or answers.get(path) == "theirs" or t is None and b and (n in typed.removed or same(b, m)):
             typed.removed.discard(n)
             return t
@@ -349,7 +354,8 @@ def merge(base: dict[str, Any], mine: dict[str, Any], theirs: dict[str, Any], fo
     out = {**theirs, "fields": fields("", base, mine, theirs)}
     if "signatures" in out:
         b, m, t = ({s["n"]: s for s in x["signatures"]} for x in (base, mine, theirs))
-        for n in [n for n in m if n in t and n not in b and not same(m[n], t[n])]:  # each tab added one
+        # each tab added one; not if the question was whether to remove it, and another tab put it back
+        for n in [n for n in m if n in t and n not in b and not same(m[n], t[n]) and f"signatures/{n}" not in answers]:
             new = max(*b, *m, *t) + 1
             m[new] = m.pop(n) | {"n": new}
             typed.rows[new] = typed.rows.pop(n)

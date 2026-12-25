@@ -157,7 +157,8 @@ answer within a minute, the form is unlocked as it was.
 
 **Two tabs.** When another tab saved since the form was opened, `curate_forms.merge` compares both with the version the
 form came from, field by field and signature by signature. What only one of them changed is kept. Where both changed the
-same thing in different ways, the person chooses, and nothing is saved until they have. A term and its ID are one thing,
+same thing in different ways, the person chooses, and nothing is saved until they have. If the other tab's value is not the
+one they were shown any more, they are asked again. A term and its ID are one thing,
 and so is the list of taxa of a signature. If each tab added a signature, both stay. If one removed what the other
 changed, the person is asked.
 
