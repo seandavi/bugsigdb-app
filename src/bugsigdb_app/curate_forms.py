@@ -265,7 +265,8 @@ def last_level(name: str) -> str:
 
 def _choice(match: dict[str, Any], tax_id: int | None, written: str, undecided: bool) -> dict[str, Any]:
     """A line the curator can settle by choosing; `tax_id`, or the name without one, is chosen until they do."""
-    return {"tax_id": tax_id, "written": written, "candidates": tell_apart(match["candidates"]), "undecided": undecided}
+    return {"tax_id": tax_id, "written": written, "candidates": tell_apart(match["candidates"]), "undecided": undecided,
+            "cut": match["cut"]}
 
 
 async def rows(db: Any, taxa: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -5,6 +5,7 @@ with its signatures) and posts all of it; the server merges it with what was sav
 same page again with everything that was typed. Every page works without curate.js.
 """
 
+import asyncio
 import hashlib
 import hmac
 import os
@@ -183,6 +184,7 @@ def page(request: Request, name: str, who: Actor | None, status: int = 200, **ct
     return render(request, f"curate/{name}", status, **{"who": who, "refusal": None, "found": {}, "asks": {}} | ctx)
 
 
+FIND_SECONDS = 8  # then the picker says so, instead of searching on
 CHOOSE = "Not saved yet: another tab changed the same thing. Choose which one to keep, then save again."
 STARTED_AGAIN = ("This draft was discarded and started again after you opened this page. Nothing was changed. "
                  "Look at what is below before you send it again.")
@@ -297,7 +299,11 @@ async def find(request: Request, kind: str, q: str, who: Who):
     """What the picker in curate.js offers while someone types."""
     if kind not in (*forms.SEARCHED, "taxon"):
         raise HTTPException(404, "No such list.")
-    return JSONResponse(await forms.options(request.app.state.pool, kind, q[:200]))
+    try:
+        async with asyncio.timeout(FIND_SECONDS):
+            return JSONResponse(await forms.options(request.app.state.pool, kind, q[:200]))
+    except TimeoutError:
+        raise HTTPException(503, "The search took too long.") from None
 
 
 @router.get("/new")

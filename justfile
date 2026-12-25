@@ -24,6 +24,11 @@ reset:
 # Ontology terms, NCBI taxa and allowed values for the forms; run after `load` (~4 GB cache on first run)
 vocab:
     uv run --group vocab python -m bugsigdb_app.vocab_load
+    just warm
+
+# Read the names the forms search into memory: from a busy disk, one misspelled name can take 10 s. Again after a restart
+warm:
+    docker compose exec -T db psql -qU bsdb -c "create extension if not exists pg_prewarm" -c "select pg_size_pretty(sum(pg_prewarm(c.oid)) * 8192) as in_memory from pg_class c where relnamespace = 'vocab'::regnamespace and relkind in ('r', 'i')"
 
 dev:
     CURATION=1 CURATION_SECRET=dev uv run uvicorn bugsigdb_app.app:app --reload --port ${DEV_PORT:-8043}
