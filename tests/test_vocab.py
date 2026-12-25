@@ -85,7 +85,8 @@ ONTOLOGIES = {
 }
 
 BSDB = """
-insert into study (study_id, design) values ('1', 'case-control'), ('2', 'case-control,meta-analysis');
+insert into study (study_id, design, origin) values
+    ('1', 'case-control', 'bugsigdb'), ('2', 'case-control,meta-analysis', 'bugsigdb');
 insert into experiment (study_id, experiment_id, host_species, body_site, uberon_id, test, sequencing_type,
                         location, matched_on, confounders) values
     ('1', 1, 'Homo sapiens', 'Feces', 'UBERON:0001988', 'LEfSe', 'RNA-Seq', 'China', 'age', 'sex'),
@@ -135,7 +136,7 @@ def url(tmp_path_factory):
         env.setenv("DATABASE_URL", test_url)
         env.setenv("BUGSIGDB_CACHE_DIR", str(tmp))
         env.setenv("BUGSIGDB_TAXONOMY_DB", str(tmp / "taxonomy.duckdb"))
-        asyncio.run(execute(test_url, "create schema bsdb; set search_path = bsdb; " + load.SCHEMA + BSDB))
+        asyncio.run(execute(test_url, "create schema bsdb;" + load.SOURCE_SCHEMA + "set search_path = bsdb;" + load.SCHEMA + BSDB))
         asyncio.run(vocab_load.main())
         env.undo()
         yield test_url
