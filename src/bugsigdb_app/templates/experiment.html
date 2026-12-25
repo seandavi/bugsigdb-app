@@ -51,7 +51,7 @@
     {% if other %}
     <section class="panel">
       <div class="panel-head"><h2>Direction not recorded</h2></div>
-      {% for g in other %}<div class="sigblock"><p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a>{% if g.n_without_id %} <small>{{ without_id(g) }}</small>{% endif %}</p>{{ taxa_chips(g, 40) }}</div>{% endfor %}
+      {% for g in other %}<div class="sigblock"><p class="sigblock-head"><a href="{{ sig_url(st.study_id, e.experiment_id, g.signature_id) }}">{{ g.name }}</a> <small>{{ n_taxa(g) }}{{ without_id(g) }}</small></p>{{ taxa_chips(g, 40) }}</div>{% endfor %}
     </section>
     {% endif %}
 

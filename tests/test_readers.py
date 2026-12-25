@@ -130,13 +130,13 @@ async def test_which_way_a_direction_points(db, client):  # noqa: F811
 async def test_names_without_an_id_are_shown_and_counted(db, client):  # noqa: F811
     ids, names = f"{FAECALI[0]};;", f"{FAECALI[1]},Invented_9,"  # the dump also has some with neither ID nor name
     await load(db, upstream("100", NCBI_Taxonomy_IDs=ids, MetaPhlAn_taxon_names=names), upstream("101"))
-    assert "▲ 3 taxa 2 with no NCBI ID" in await page(client, "/study/100")
+    assert "▲ 3 taxa, 2 with no NCBI ID" in await page(client, "/study/100")
     experiment = await page(client, "/study/100/experiment/1")
-    assert "3 taxa 2 with no NCBI ID" in experiment
+    assert "3 taxa, 2 with no NCBI ID" in experiment
     assert "Faecalibacterium Name not given no NCBI ID Invented_9 no NCBI ID" in experiment
     signature = await client.get("/study/100/experiment/1/signature/1")
     assert "3 taxa ▲ increased in Cases" in text(signature.text) and "1/1: 3 taxa increased in Cases" in signature.text
-    assert "2 of the 3 taxa have no NCBI ID" in text(signature.text) and "<li>Invented_9 <span" in signature.text
+    assert "2 of the 3 taxa have no NCBI ID" in text(signature.text) and "<li><span>Invented_9</span> <span" in signature.text
     for path in ("", "/experiments/1", "/experiments/1/signatures/1"):
         x = (await client.get(f"/api/studies/100{path}")).json()
         x = x["experiments"][0] if "experiments" in x and not path else x

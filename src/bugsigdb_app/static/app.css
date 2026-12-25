@@ -375,7 +375,7 @@ section[id] { scroll-margin-top: 120px; }
 .sigblock-head { margin: 0 0 .5rem; font-weight: 600; }
 .sigblock-head small { color: var(--muted); font-weight: 500; margin-left: .3rem; }
 .chips-sm a { font-size: .82rem; padding: .15rem .6rem; }
-.chips .plain { font-size: .82rem; padding: .15rem 0; }
+.chips .plain { font-size: .82rem; padding: .15rem .6rem; border: 1px dashed var(--line); border-radius: 1rem; min-width: 0; overflow-wrap: anywhere; }
 .noid { font-size: .78rem; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .chips .more { font-size: .82rem; color: var(--muted); align-self: center; padding: 0 .3rem; }
 .twocol { display: grid; grid-template-columns: 3fr 2fr; gap: 1.2rem; }
@@ -383,7 +383,8 @@ section[id] { scroll-margin-top: 120px; }
 .facts dt { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
 .facts dd { margin: .1rem 0 0; }
 .taxlist { list-style: none; margin: 0; padding: 0; columns: 3 260px; column-gap: 2rem; }
-.taxlist li { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
+.taxlist li { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; padding: .3rem 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
+.taxlist li > :first-child { max-width: 100%; overflow-wrap: anywhere; }
 .taxlist a { color: var(--text); font-weight: 550; }
 .taxlist a:hover { color: var(--brand); }
 .taxlist .n { margin-left: auto; color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }

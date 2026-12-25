@@ -43,7 +43,7 @@
 {%- endmacro %}
 
 {% macro without_id(g) -%}
-{% if g.n_without_id %} <span class="noid">{{ g.n_without_id }} with no NCBI ID</span>{% endif %}
+{% if g.n_without_id %}, <span class="noid">{{ g.n_without_id }} with no NCBI ID</span>{% endif %}
 {%- endmacro %}
 
 {% macro again(x) -%}

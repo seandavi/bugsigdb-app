@@ -40,7 +40,7 @@
         {% for x in g.taxa %}
         <li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a>{% if x.rank %} <span class="rank rank-{{ x.rank }}">{{ x.rank }}</span>{% endif %}{{ again(x) }}<span class="n">{{ x.n_signatures|num }}{% if x.n_sandbox_signatures %}{{ sandbox_count(x.n_sandbox_signatures) }}{% endif %}</span></li>
         {% endfor %}
-        {% for name in g.names_without_id %}<li>{{ name or 'Name not given' }} <span class="noid">no NCBI ID</span></li>{% endfor %}
+        {% for name in g.names_without_id %}<li><span>{{ name or 'Name not given' }}</span> <span class="noid">no NCBI ID</span></li>{% endfor %}
         {% if not g.taxa and not g.names_without_id %}<li class="muted">No taxa recorded.</li>{% endif %}
       </ul>
     </section>
