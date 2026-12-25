@@ -118,7 +118,7 @@ async def test_taxon_and_condition_pages_say_how_many(db, client):  # noqa: F811
     taxon = await page(client, "/taxon/216851")
     for said in ("Includes sandbox data, not part of BugSigDB: 2 of the 3 signatures counted here were curated",
                  "signatures 2 from sandbox 3 name Faecalibacterium itself 2 from sandbox",
-                 "▲ 2 ▼ 1 ▲ 1 ▼ 1 from sandbox 67% of", "IBD 3 studies 2 from sandbox 1 2 ▲ 1 ▼ 1 from sandbox", "3 studies 2 from sandbox", "New paper Sandbox, not BugSigDB",
+                 "▲ 2 ▼ 1 ▲ 1 ▼ 1 from sandbox 67% of", "IBD 3 studies 1 2 ▲ 1 ▼ 1 from sandbox 2 studies from sandbox", "3 studies 2 from sandbox", "New paper Sandbox, not BugSigDB",
                  "Paper 100, corrected Sandbox, not BugSigDB"):
         assert said in taxon, said
     assert "Paper 101 Sandbox" not in taxon
