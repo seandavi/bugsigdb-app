@@ -22,7 +22,7 @@
     <span class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</span>
     {{ rank(t.rank) }}
   </div>
-  <div class="tcard-meta">{{ t.n_signatures|num }} signatures · {{ t.n_studies|num }} studies{{ sandbox_count(t.n_sandbox_signatures, 'signatures') }}</div>
+  <div class="tcard-meta">{{ t.n_signatures|num }} signatures · {{ t.n_studies|num }} studies{{ sandbox_count(t.n_sandbox_signatures, 'signature') }}</div>
   {{ split(t.n_increased, t.n_decreased, label=false) }}
 </a>
 {%- endmacro %}
@@ -59,7 +59,7 @@
 {%- endmacro %}
 
 {% macro sandbox_count(n, what='') -%}
-{% if n %} <span class="sbx">{{ n|num }} {{ what }}{{ ' ' if what }}from sandbox</span>{% endif %}
+{% if n %} <span class="sbx">{{ n|num }}{% if what %} {{ what if n == 1 else {'signature': 'signatures', 'study': 'studies'}[what] }}{% endif %} from sandbox</span>{% endif %}
 {%- endmacro %}
 
 {# at the head of a study, experiment or signature page #}

@@ -75,11 +75,11 @@
       <ul class="diverge">
         {% for c in t.conditions %}
         <li>
-          <span class="dv-label" title="{{ c.condition }}"><a href="/condition/{{ c.ontology_id|urlq }}">{{ c.condition }}</a><small>{{ c.studies }} stud{{ 'y' if c.studies == 1 else 'ies' }}</small></span>{% if c.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(c.n_sandbox_signatures) }}</span>{% endif %}
+          <span class="dv-label" title="{{ c.condition }}"><a href="/condition/{{ c.ontology_id|urlq }}">{{ c.condition }}</a><small>{{ c.studies }} stud{{ 'y' if c.studies == 1 else 'ies' }}</small></span>
           <span class="dv-bars">
             <span class="dv-side dv-down">{% if c.decreased %}<i>{{ c.decreased }}</i>{% endif %}<span class="bar" style="width: {{ (85 * c.decreased / scale)|round(1) }}%"></span></span>
             <span class="dv-side dv-up"><span class="bar" style="width: {{ (85 * c.increased / scale)|round(1) }}%"></span>{% if c.increased %}<i>{{ c.increased }}</i>{% endif %}</span>
-          </span>
+          </span>{% if c.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(c.n_sandbox_signatures) }}</span>{% endif %}
         </li>
         {% endfor %}
       </ul>

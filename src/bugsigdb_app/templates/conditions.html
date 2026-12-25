@@ -15,7 +15,7 @@
         <tbody>
         {% for c in conditions %}
         <tr>
-          <td><a href="/condition/{{ c.ontology_id|urlq }}">{{ c.name }}</a>{% if c.n_sandbox_studies %}{{ sandbox_count(c.n_sandbox_signatures, 'signatures') if c.n_sandbox_signatures else sandbox_count(c.n_sandbox_studies, 'studies') }}{% endif %}</td>
+          <td><a href="/condition/{{ c.ontology_id|urlq }}">{{ c.name }}</a>{% if c.n_sandbox_studies %}{{ sandbox_count(c.n_sandbox_signatures, 'signature') if c.n_sandbox_signatures else sandbox_count(c.n_sandbox_studies, 'study') }}{% endif %}</td>
           <td class="muted mono">{{ c.ontology_id }}</td>
           <td class="num">{{ c.n_studies|num }}</td>
           <td class="num">{{ c.n_experiments|num }}</td>

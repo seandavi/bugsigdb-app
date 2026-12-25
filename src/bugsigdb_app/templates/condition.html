@@ -59,7 +59,7 @@
           <tbody>
           {% for t in c.taxa %}
           <tr>
-            <td><a href="/taxon/{{ t.tax_id }}" class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</a> <span class="rank rank-{{ t.rank }}">{{ t.rank }}</span>{% if t.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(t.n_sandbox_signatures, 'signatures') }}</span>{% endif %}</td>
+            <td><a href="/taxon/{{ t.tax_id }}" class="tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</a> <span class="rank rank-{{ t.rank }}">{{ t.rank }}</span>{% if t.n_sandbox_signatures %}<span class="sbx-row">{{ sandbox_count(t.n_sandbox_signatures, 'signature') }}</span>{% endif %}</td>
             <td class="dvcell">
               <span class="dv-bars">
                 <span class="dv-side dv-down">{% if t.decreased %}<i>{{ t.decreased }}</i>{% endif %}<span class="bar" style="width: {{ (85 * t.decreased / scale)|round(1) }}%"></span></span>

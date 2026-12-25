@@ -19,6 +19,10 @@ keeps the fuller row and reports how many it dropped (4 of 17,839 in the pinned 
 goes through the same `build_bsdb` as the public dump. No page needs to know that curation exists,
 apart from the sandbox label (`study.origin`).
 
+**Labeling.** A query that shows or counts studies says which are sandbox ones in the same SQL statement
+(`queries.SANDBOX`), so a rebuild between two statements can't unlabel anything. The export (`export.py`)
+follows `rebuild`: a published study's rows replace BugSigDB's rows of the same ID.
+
 **One rebuild path, one lock.** Fetching stores source data; `rebuild()` then takes a Postgres advisory
 lock, reads the source rows and the published versions, builds, and swaps, in one transaction. Approval
 runs in that same transaction, so a refresh can't undo a publication and a failed build publishes nothing.
