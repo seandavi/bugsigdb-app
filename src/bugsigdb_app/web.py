@@ -203,10 +203,12 @@ async def matrix(request: Request, site: str = "feces", rank: str = "genus", c: 
     rank = rank if rank in queries.MATRIX_RANKS else "genus"
     columns, rows = columns if columns in ("20", "40") else "10", rows if rows in ("50", "100") else "25"
     # a form field can name several: "obesity; parkinson"
-    c, t = ([x for value in values for x in value.split(";")][:100] for values in (c, t))
+    c, t = ([x for value in values for x in value.split(";") if x.strip()][:100] for values in (c, t))
     m = await queries.get_matrix(request.app.state.pool, site.strip() or "feces", rank, c, t, int(columns), int(rows))
 
-    def query(c: list = m["chosen"]["conditions"], t: list = m["chosen"]["taxa"]) -> str:
+    kept = {k: m["chosen"][k] + [u["term"] for u in m["unclear"][k]] for k in ("conditions", "taxa")}
+
+    def query(c: list = kept["conditions"], t: list = kept["taxa"]) -> str:
         return urlencode([("site", m["body_site"].lower()), ("rank", rank), *(("c", x) for x in c), *(("t", x) for x in t),
                           *([("columns", columns)] * (columns != "10")), *([("rows", rows)] * (rows != "25"))])
     return render(request, "matrix.html", m=m, query=query, columns=columns, rows=rows)

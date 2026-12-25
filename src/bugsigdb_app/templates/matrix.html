@@ -17,7 +17,7 @@
 {% macro ask(what, name, chosen, unclear, key) %}
 {% for u in unclear %}
 <p class="mx-unclear" role="status">{% if u.n %}<b>“{{ u.term }}” fits {{ u.n }} {{ what }}. Which one?</b>
-  {% for x in u.matches %}<a href="/matrix?{{ query(**{name: chosen + [x[key]]}) }}">{{ x.name }}</a> <small>({% if x.rank %}{{ x.rank }}, {% endif %}{{ x[key] }}, {{ x.n_studies|num }} stud{{ 'y' if x.n_studies == 1 else 'ies' }})</small>{{ ', ' if not loop.last }}{% endfor %}{% if u.n > 8 %}, or type more of the name{% endif %}.
+  {% for x in u.matches %}<a href="/matrix?{{ query(**{name: chosen + [x[key]] + unclear|map(attribute='term')|reject('eq', u.term)|list}) }}">{{ x.name }}</a> <small>({% if x.rank %}{{ x.rank }}, {% endif %}{{ x[key] }}, {{ x.n_studies|num }} stud{{ 'y' if x.n_studies == 1 else 'ies' }})</small>{{ ', ' if not loop.last }}{% endfor %}{% if u.n > 8 %}, or type more of the name{% endif %}.
   {%- else %}<b>Nothing here is called “{{ u.term }}”.</b>{% endif %}</p>
 {% endfor %}
 {% endmacro %}
@@ -65,14 +65,16 @@
       <div class="mx-example mx-cell mixed" aria-hidden="true">{{ study_counts({'increased': 8, 'decreased': 3, 'both': 1, 'n_studies': 12}, 40) }}</div>
       <ul>
         <li><b>Example:</b> 12 of the 40 studies of a condition report the taxon. <span class="mx-decreased">▼ 3 only decreased</span>, <span class="mx-both">⇅ 1 both directions</span>, <span class="mx-increased">▲ 8 only increased</span>.</li>
-        <li><span class="mx-swatch decreased"></span><b>Blue</b>: at least 80% of the studies that report the taxon report it only decreased. <span class="mx-swatch increased"></span><b>Orange</b>: only increased. <b>Mixed</b>: neither.</li>
+        <li><span class="mx-swatch decreased"></span><b>Blue</b>: at least 80% of the studies that report the taxon report it only decreased. <span class="mx-swatch increased"></span><b>Orange</b>: at least 80% report it only increased. <b>Mixed</b>: neither.</li>
         <li><i>Too few to say</i>: only one or two studies report the taxon, which is not a pattern. <b>–</b> No study reports it.</li>
       </ul>
     </div>
     <p class="mx-caveat"><b>What is not known.</b> The other studies (28 of 40 in the example) may have found no change or not looked: BugSigDB rarely records which.
-      “Increased” means higher in group 1, the case group, which for some conditions is a treatment or a diet.</p>
+      “Increased” means higher in group 1, the case group, which for some conditions is a treatment or a diet.
+      Studies of animals count too. Open a cell to see which groups each study compared.</p>
 
-    {% if m.taxa %}
+    {% if m.taxa and m.conditions %}
+    {% set names = m.taxa|map(attribute='name')|list %}
     <div class="table-wrap mx-wrap" tabindex="0" role="region" aria-labelledby="mx-what">
       <table class="mx">
         <caption class="sr-only">Number of studies that report each taxon increased, decreased or both, by condition, in {{ site }}</caption>
@@ -80,7 +82,7 @@
           {% for x in m.conditions %}<th scope="col"><a href="/condition/{{ x.ontology_id|urlq }}">{{ x.name }}</a> <small>{{ x.n_studies|num }} stud{{ 'y' if x.n_studies == 1 else 'ies' }}</small>{{ sandbox_count(x.n_sandbox_studies) }}</th>{% endfor %}</tr></thead>
         <tbody>
         {% for t in m.taxa %}
-        <tr><th scope="row">{{ taxname(t) }}{% if m.chosen.taxa %} {{ rank(t.rank) }}{% endif %}</th>
+        <tr><th scope="row">{{ taxname(t) }}{% if m.chosen.taxa %} {{ rank(t.rank) }}{% endif %}{% if names.count(t.name) > 1 %} <small>NCBI {{ t.tax_id }}</small>{% endif %}</th>
           {% for x in m.conditions %}{% set cell = t.cells[loop.index0] %}
           {% if cell %}<td class="mx-cell {{ leaning(cell) }}"><a href="/matrix/studies/{{ x.ontology_id|urlq }}/{{ t.tax_id }}?{{ query() }}"><span class="sr-only">{{ t.name }}, {{ x.name }}: </span>{{ study_counts(cell, x.n_studies) }}{{ sandbox_count(cell.n_sandbox_studies) }}</a></td>
           {%- else %}<td class="mx-cell none"><span aria-hidden="true">–</span><span class="sr-only">no study reports it</span></td>{% endif %}

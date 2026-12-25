@@ -67,6 +67,15 @@ async def test_the_pages_say_it_in_words(db, client):  # noqa: F811
         assert f'href="{link}"' in (await client.get(path)).text
 
 
+async def test_odd_requests(db, client):  # noqa: F811
+    await load_small_case(db)
+    assert "No study in BugSigDB reports a taxon here" in await page(client, "/matrix?site=nowhere&t=216851")
+    unclear = (await client.get("/matrix?c=i&t=bac")).text  # both fit several: answering one keeps the other question
+    assert "c=EFO%3A2&amp;t=bac" in unclear
+    for path in ("/matrix/studies/EFO:1/99999999999", "/taxon/99999999999", "/condition/%00"):
+        assert (await client.get(path)).status_code == 404
+
+
 async def test_sandbox_studies_are_marked(db, client):  # noqa: F811
     await load_small_case(db)
     record = (await curation.start_correction(db, ANA, "102"))["record"]
@@ -78,4 +87,4 @@ async def test_sandbox_studies_are_marked(db, client):  # noqa: F811
     assert "3 of 4 studies , mixed 1 from sandbox" in matrix
     assert (await client.get("/api/matrix")).json()["taxa"][0]["cells"][0]["n_sandbox_studies"] == 1
     cell = await page(client, CELL)
-    assert "1 study from sandbox" in cell and "Corrected year not recorded Sandbox, not BugSigDB" in cell
+    assert "Of the 4, 1 is sandbox data" in cell and "1 study from sandbox" in cell and "Corrected year not recorded Sandbox, not BugSigDB" in cell

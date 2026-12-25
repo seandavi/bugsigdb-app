@@ -5,8 +5,9 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import asyncpg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
@@ -144,6 +145,16 @@ if os.environ.get("CURATION") == "1":  # off on the public site: anyone who can 
     app.include_router(curate_web.router)
     app.add_exception_handler(curate_web.SomeoneElse, curate_web.someone_else)
 app.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
+
+
+@app.exception_handler(asyncpg.DataError)
+async def impossible_id(request: Request, exc: asyncpg.DataError):
+    """An address with a number too large for the database, or a NUL character: nothing has that ID."""
+    if request.method != "GET":
+        raise exc
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "not found"}, 404)
+    return web.render(request, "404.html", status=404, what=request.url.path)
 
 
 def found(x, what: str):

@@ -479,7 +479,8 @@ async def get_matrix_cell(pool: asyncpg.Pool, site: str, ontology_id: str, tax_i
     async with snapshot(pool) as c:
         taxon = await c.fetchrow("select tax_id, name, rank from bsdb.taxon where tax_id = $1", tax_id)
         condition = await c.fetchrow(f"""
-            select cn.ontology_id, cn.name, count(distinct e.study_id) as n_studies
+            select cn.ontology_id, cn.name, count(distinct e.study_id) as n_studies,
+                   count(distinct e.study_id) filter (where e.study_id = {SANDBOX}) as n_sandbox_studies
             from bsdb.condition cn left join (bsdb.experiment_condition ec
                 join bsdb.experiment e on (e.study_id, e.experiment_id) = (ec.study_id, ec.experiment_id) and {AT_SITE})
                 using (ontology_id)

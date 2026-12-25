@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import taxname, study_url, exp_url, dirbadge, study_counts, sandbox_badge, sandbox_count %}
+{% from "_macros.html" import taxname, study_url, exp_url, dirbadge, sandbox_badge, sandbox_count %}
 {% set n = x.n_studies %}
 {% block title %}{{ x.taxon.name }} in {{ x.condition.name }}, {{ site }} · BugSigDB Explorer{% endblock %}
 {% block main %}
@@ -8,6 +8,7 @@
   <h1 class="doc-title">{{ taxname(x.taxon) }} in <a href="/condition/{{ x.condition.ontology_id|urlq }}">{{ x.condition.name }}</a>, {{ site }}</h1>
   <p class="lede"><b>{{ n }} of {{ x.condition.n_studies }}</b> stud{{ 'y' if x.condition.n_studies == 1 else 'ies' }} of this condition in {{ site }} report{{ 's' if n == 1 }} {{ x.taxon.name }} or a taxon below it:
     <span class="mx-decreased">▼ {{ x.decreased }} only decreased</span>, <span class="mx-both">⇅ {{ x.both }} both directions</span>, <span class="mx-increased">▲ {{ x.increased }} only increased</span>.{{ sandbox_count(x.n_sandbox_studies, 'study') }}
+    {% if x.condition.n_sandbox_studies %}Of the {{ x.condition.n_studies }}, {{ x.condition.n_sandbox_studies }} {{ 'is' if x.condition.n_sandbox_studies == 1 else 'are' }} sandbox data, not part of BugSigDB.{% endif %}
     {% if n and n < 3 %}<b>That is too few studies to say whether it goes up or down.</b>{% endif %}</p>
   <p class="mx-caveat">“Increased” means higher in the first group named (group 1, the cases, which can be a treatment or a diet) than in the second.
     The studies not listed here may have found no change or not looked: BugSigDB rarely records which.</p>
