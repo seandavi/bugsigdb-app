@@ -13,6 +13,7 @@ transaction, so readers never see a half-loaded database.
 import asyncio
 import csv
 import io
+import json
 import os
 import re
 from collections import Counter, defaultdict
@@ -96,6 +97,10 @@ create table signature_taxon (
     bsdb_id text not null,
     tax_id integer not null,
     primary key (bsdb_id, tax_id)
+);
+create table source_row (  -- the public dump as fetched, so records can be read and the database rebuilt without it
+    bsdb_id text primary key,
+    row jsonb not null
 );
 create table trait (
     tax_id integer not null,
@@ -312,6 +317,7 @@ async def main() -> None:
     if len(rows) < len(dump):
         print(f"dropped {len(dump) - len(rows)} rows that repeat a BSDB ID")
     tables = build_bsdb(rows)
+    tables["source_row"] = [(r["BSDB ID"], json.dumps(r)) for r in rows]
     tables["taxon_ancestor"] = closure(tables["taxon"])
     keep = {t[0] for t in tables["taxon"]}
     tables["trait"] = [t for text in texts[1:] for t in build_traits(read_csv(text), keep)]
