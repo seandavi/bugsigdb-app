@@ -212,7 +212,7 @@ alter schema staging rename to bsdb;
 set local search_path to default;
 """
 
-# Held to the end of the transaction by whatever changes `bsdb`, so a refresh and an approval take turns.
+# Held to the end of the transaction by whatever changes `bsdb` or a study being curated, so they take turns.
 # Take it before any other lock.
 LOCK = "select pg_advisory_xact_lock(hashtext('bugsigdb_app.rebuild'))"
 
@@ -401,6 +401,7 @@ async def rebuild(conn: asyncpg.Connection) -> dict[str, int]:
     async with conn.transaction():
         await conn.execute(LOCK)
         await conn.execute(curation.SCHEMA)
+        await conn.execute(curation.RECORD_OVERTAKEN)
         source = await conn.fetch("select bsdb_id, row from bsdb.source_row order by ord")
         # a second of pure Python: in a thread, so the web app keeps answering during an approval
         tables = await asyncio.to_thread(build, source, await curation.published(conn))

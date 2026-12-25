@@ -6,6 +6,7 @@ Each takes a pool or a connection first.
 """
 
 import json
+import re
 from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from typing import Any
 import asyncpg
 
 from bugsigdb_app.checks import Finding, check
-from bugsigdb_app.load import LOCK, doi_key, rebuild
+from bugsigdb_app.load import LOCK, doi_key, na, rebuild
 from bugsigdb_app.records import (
     EXPERIMENT_FIELDS,
     SIGNATURE_FIELDS,
@@ -24,6 +25,7 @@ from bugsigdb_app.records import (
     Record,
     from_rows,
     lineages,
+    without_na,
 )
 
 # Run by every rebuild; never drops anything.
@@ -35,7 +37,9 @@ create table if not exists curation.study (
     curator text not null,
     latest_version integer not null,
     published_version integer,
-    upstream_hash text  -- bsdb.source_study.hash of what a correction started from; null: first curated here
+    upstream_hash text,  -- bsdb.source_study.hash of what a correction started from; null: BugSigDB did not have it
+    upstream_version integer,  -- the version that is a copy of what the correction started from
+    overtaken_at timestamptz  -- when BugSigDB overtook the published version; only a new correction clears it
 );
 create table if not exists curation.version (
     study_id text not null references curation.study,
@@ -59,9 +63,9 @@ create table if not exists curation.event (  -- submission, return, approval, or
 );
 """
 
-# BugSigDB wins: true once it changed a study corrected here, or has a paper first curated here
+# BugSigDB wins: `overtaken` once it changed a study corrected here, or has a paper first curated here
 STUDIES = f"""
-    (select s.*, case when s.upstream_hash is null then exists (
+    (select s.*, s.overtaken_at is not null or case when s.upstream_hash is null then exists (
                 select 1 from bsdb.source_study u where u.study_id = s.study_id
                     or u.pmid = v.record->'fields'->>'pmid' or u.doi = {doi_key("v.record->'fields'->>'doi'")})
             else not exists (
@@ -69,6 +73,13 @@ STUDIES = f"""
             end as overtaken
     from curation.study s join curation.version v
         on v.study_id = s.study_id and v.n = coalesce(s.published_version, s.latest_version)) s
+"""
+
+# Run by every rebuild, so that a publication stays overtaken even if BugSigDB goes back to what it had. Not for a
+# study that is not published: its draft can still be changed, and approving it checks again.
+RECORD_OVERTAKEN = f"""
+update curation.study set overtaken_at = now() where overtaken_at is null and study_id in (
+    select s.study_id from {STUDIES} where s.overtaken and s.published_version is not null)
 """
 
 
@@ -113,41 +124,41 @@ async def start(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: s
             study_id, record["fields"].get("pmid"), record["fields"].get("doi"))
         if upstream is not None:
             raise NotAllowed(f"BugSigDB already has this paper, as study {upstream}. Start a correction instead.")
-        await _create(c, actor, study_id, None)
-        await _add_version(c, actor, study_id, 1, record, {})
+        await _create(c, actor, study_id)
+        await _add_version(c, actor, study_id, 1, without_na(record), {})
         return await get(c, study_id)
 
 
 async def start_correction(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: str) -> dict[str, Any]:
-    """A draft that starts from the study as the site shows it: the one published here, or BugSigDB's."""
+    """A draft that starts from the study as the site shows it: the one published here, or BugSigDB's. If BugSigDB
+    overtook the one published here and then dropped the study, it starts from what was published here."""
     async with _transaction(db) as c:
-        row = await c.fetchrow("select * from curation.study where study_id = $1 for update", study_id)
-        study = row and await get(c, study_id)
+        study = await get(c, study_id)
         if study and study["state"] != "published":
             raise Frozen(f"{study['curator']} is already working on this study ({study['state']}).")
-        if study and not study["overtaken"]:
+        upstream = []
+        if study is None or study["overtaken"]:
+            upstream = await c.fetch("""
+                select r.row, u.hash from bsdb.source_row r cross join bsdb.source_study u
+                where u.study_id = $1 and starts_with(r.bsdb_id, 'bsdb:' || $1 || '/') order by r.ord""", study_id)
+        if upstream:
+            rows = [json.loads(r["row"]) for r in upstream]
+            record, lineage = from_rows(rows)[study_id], lineages(rows)
+        elif study:
             base = study["versions"][study["published_version"] - 1]
-            n = study["latest_version"] + 1
-            await c.execute("""update curation.study set state = 'draft', curator = $2, latest_version = $3
-                               where study_id = $1""", study_id, actor.name, n)
-            await _add_version(c, actor, study_id, n, base["record"], base["lineage"])
-            return await get(c, study_id)
-        # rows and hash in one query, so that they belong together
-        upstream = await c.fetch("""
-            select r.row, u.hash from bsdb.source_row r cross join bsdb.source_study u
-            where u.study_id = $1 and starts_with(r.bsdb_id, 'bsdb:' || $1 || '/') order by r.ord""", study_id)
-        if not upstream:
-            raise NotAllowed(f"BugSigDB has no study {study_id} to correct.")
-        rows = [json.loads(r["row"]) for r in upstream]
-        if study:  # overtaken: start over from BugSigDB's, which is what the site shows already
-            n = study["latest_version"] + 1
-            await c.execute("""update curation.study set state = 'draft', curator = $2, latest_version = $3,
-                               published_version = null, upstream_hash = $4 where study_id = $1""",
-                            study_id, actor.name, n, upstream[0]["hash"])
+            record, lineage = base["record"], base["lineage"]
         else:
-            n = 1
-            await _create(c, actor, study_id, upstream[0]["hash"])
-        await _add_version(c, actor, study_id, n, from_rows(rows)[study_id], lineages(rows))
+            raise NotAllowed(f"BugSigDB has no study {study_id} to correct.")
+        if study is None:
+            await _create(c, actor, study_id)
+        n = study["latest_version"] + 1 if study else 1
+        await c.execute("update curation.study set state = 'draft', curator = $2, latest_version = $3 where study_id = $1",
+                        study_id, actor.name, n)
+        if study is None or study["overtaken"]:
+            await c.execute("""update curation.study set published_version = null, overtaken_at = null,
+                                   upstream_hash = $2, upstream_version = coalesce($3, upstream_version)
+                               where study_id = $1""", study_id, *((upstream[0]["hash"], n) if upstream else (None, None)))
+        await _add_version(c, actor, study_id, n, record, lineage)
         return await get(c, study_id)
 
 
@@ -157,23 +168,22 @@ async def save(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: st
     _storable(study_id, record, lineage)
     async with _transaction(db) as c:
         study = await _locked(c, study_id)
-        if study["latest_version"] != base_version:
-            newer = [v for v in (await get(c, study_id))["versions"] if v["n"] > base_version]
-            raise Stale(f"This study is now at version {study['latest_version']}; you were editing version "
-                        f"{base_version}.", newer)
+        await _need_latest(c, study, base_version)
         if study["state"] not in ("draft", "returned"):
             raise Frozen(f"This study is {study['state']} and can't be edited.")
         _only_curator(study, actor)
-        await _add_version(c, actor, study_id, base_version + 1, record, lineage)
+        await _add_version(c, actor, study_id, base_version + 1, without_na(record), lineage)
         await c.execute("update curation.study set latest_version = $2 where study_id = $1", study_id, base_version + 1)
         return await get(c, study_id)
 
 
 async def submit(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: str, last_event: int | None,
-                 comment: str | None = None) -> dict[str, Any]:
-    """Hand a draft to the reviewers. `last_event` is the ID of the last event the person saw, None if there was none."""
+                 version: int, comment: str | None = None) -> dict[str, Any]:
+    """Hand a draft to the reviewers. `last_event` is the ID of the last event the person saw, None if there was none;
+    `version` is the version they saw, since a save is not an event."""
     async with _transaction(db) as c:
         study = await _locked(c, study_id, last_event)
+        await _need_latest(c, study, version)
         if study["state"] not in ("draft", "returned"):
             raise Frozen(f"This study is already {study['state']}.")
         _only_curator(study, actor)
@@ -197,7 +207,6 @@ async def approve(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id:
                   comment: str | None = None) -> dict[str, Any]:
     """Publish a submitted study: rebuilds the site's data in the same transaction, which takes a few seconds."""
     async with _transaction(db) as c:
-        await c.execute(LOCK)  # before the study's row: see LOCK
         study = await _locked(c, study_id, last_event)
         _reviewable(study, actor)
         if await c.fetchval("""
@@ -289,16 +298,23 @@ def diff(old: Record, new: Record) -> list[dict[str, Any]]:
 
 @asynccontextmanager
 async def _transaction(db: asyncpg.Pool | asyncpg.Connection) -> AsyncIterator[asyncpg.Connection]:
+    """Takes LOCK first: everything here locks a study's row and then reads bsdb.source_study, and a refresh replaces
+    that table and then updates the rows of the studies it overtakes."""
+    # ponytail: so a save waits for a running approval, a few seconds
     if isinstance(db, asyncpg.Pool):
-        async with db.acquire() as c, c.transaction():
+        async with db.acquire() as c, _transaction(c):
             yield c
     else:
         async with db.transaction():
+            await db.execute(LOCK)
             yield db
 
 
 def _lineage(text: str) -> Lineages:
     return {int(k): tuple(v) for k, v in json.loads(text).items()}
+
+
+MAX_INT = 2**31 - 1  # Postgres integer, the type of every number in `bsdb`
 
 
 def _storable(study_id: str, record: Record, lineage: Lineages) -> None:
@@ -314,9 +330,9 @@ def _storable(study_id: str, record: Record, lineage: Lineages) -> None:
 
     def numbered(items: list[dict], what: str) -> None:
         ns = [i["n"] for i in items]
-        need(all(isinstance(n, int) and n > 0 for n in ns) and len(set(ns)) == len(ns), f"{what} numbers {ns}")
+        need(all(type(n) is int and 0 < n <= MAX_INT for n in ns) and len(set(ns)) == len(ns), f"{what} numbers {ns}")
 
-    need(record["study_id"] == study_id and study_id.strip() == study_id != "" and "/" not in study_id, "bad study ID")
+    need(record["study_id"] == study_id and na(study_id) and study_id.strip() == study_id and "/" not in study_id, "bad study ID")
     fields(record, STUDY_FIELDS)
     numbered(record["experiments"], "experiment")
     for e in record["experiments"]:
@@ -330,14 +346,14 @@ def _storable(study_id: str, record: Record, lineage: Lineages) -> None:
                     continue
                 ids, names = lineage.get(t["tax_id"], ("", ""))
                 need(ids.split("|")[-1] == str(t["tax_id"]) and ids.count("|") == names.count("|")
+                     and all(re.fullmatch("[1-9][0-9]*", i) and int(i) <= MAX_INT for i in ids.split("|"))
                      and not set(names) & set(",;"), f"no usable lineage for taxon {t['tax_id']}")
 
 
-async def _create(c: asyncpg.Connection, actor: Actor, study_id: str, upstream_hash: str | None) -> None:
+async def _create(c: asyncpg.Connection, actor: Actor, study_id: str) -> None:
     if await c.fetchval("""
-            insert into curation.study (study_id, state, curator, latest_version, upstream_hash)
-            values ($1, 'draft', $2, 1, $3) on conflict do nothing returning 1""",
-                        study_id, actor.name, upstream_hash) is None:
+            insert into curation.study (study_id, state, curator, latest_version)
+            values ($1, 'draft', $2, 1) on conflict do nothing returning 1""", study_id, actor.name) is None:
         raise NotAllowed(f"Study {study_id} is already being curated here.")
 
 
@@ -366,6 +382,12 @@ async def _locked(c: asyncpg.Connection, study_id: str, last_event: Any = _ANY) 
     return study
 
 
+async def _need_latest(c: asyncpg.Connection, study: asyncpg.Record, version: int) -> None:
+    if study["latest_version"] != version:
+        newer = [v for v in (await get(c, study["study_id"]))["versions"] if v["n"] > version]
+        raise Stale(f"This study is now at version {study['latest_version']}; you have version {version} open.", newer)
+
+
 async def _record_event(c: asyncpg.Connection, study: asyncpg.Record, actor: Actor, to_state: str,
                         comment: str | None) -> dict[str, Any]:
     await c.execute("""insert into curation.event (study_id, actor, from_state, to_state, comment, version)
@@ -388,5 +410,5 @@ def _reviewable(study: asyncpg.Record, actor: Actor) -> None:
 
 
 def _need_comment(comment: str) -> None:
-    if not (comment and comment.strip()):
+    if not (comment and na(comment.strip())):
         raise NotAllowed("Please write a comment.")

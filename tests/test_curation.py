@@ -11,7 +11,7 @@ import pytest
 from bugsigdb_app import curation, queries
 from bugsigdb_app.checks import check
 from bugsigdb_app.curation import Actor, Frozen, HasErrors, NotAllowed, Stale
-from bugsigdb_app.load import rebuild, store_source
+from bugsigdb_app.load import LOCK, rebuild, store_source
 from bugsigdb_app.records import HEADER, to_rows
 
 pytestmark = pytest.mark.skipif("DATABASE_URL" not in os.environ, reason="needs Postgres: run `just test`")
@@ -98,7 +98,7 @@ async def pool(connect):
 async def submitted(db, study_id: str = "200", *tax_ids: int, **fields: str) -> dict:
     await curation.start(db, ANA, study_id, new_record(study_id, **fields))
     await curation.save(db, ANA, study_id, with_taxa(new_record(study_id, **fields), *tax_ids or [999]), 1, LINEAGE)
-    return await curation.submit(db, ANA, study_id, None)
+    return await curation.submit(db, ANA, study_id, None, 2)
 
 
 async def approved(db, study_id: str = "200", *tax_ids: int, **fields: str) -> dict:
@@ -116,13 +116,13 @@ async def test_a_paper_from_draft_to_published_page_and_export(pool):
     record = with_taxa(new_record(), 999, 216851)
     s = await curation.save(pool, ANA, "200", record, 1, LINEAGE)
     assert (s["latest_version"], s["record"], s["lineage"]) == (2, record, LINEAGE)
-    s = await curation.submit(pool, ANA, "200", None, "ready")
+    s = await curation.submit(pool, ANA, "200", None, 2, "ready")
     s = await curation.return_(pool, RITA, "200", s["last_event"], "wrong direction")
     assert s["state"] == "returned"
     record = copy.deepcopy(record)
     record["experiments"][0]["signatures"][0]["fields"]["direction"] = "increased"
     s = await curation.save(pool, ANA, "200", record, 2, LINEAGE)
-    s = await curation.submit(pool, ANA, "200", s["last_event"])
+    s = await curation.submit(pool, ANA, "200", s["last_event"], 3)
     assert curation.diff(s["versions"][1]["record"], s["record"]) == [
         {"path": "experiments/1/signatures/1/direction", "old": "decreased", "new": "increased"}]
     assert await queries.get_study(pool, "200") is None
@@ -175,38 +175,61 @@ async def test_starting(db):
     lambda r: r["experiments"].append(r["experiments"][0]),
     lambda r: r["experiments"][0]["signatures"][0]["taxa"].append({"tax_id": 5}),  # no lineage
     lambda r: r["experiments"][0]["signatures"][0]["taxa"].append({"tax_id": None, "name": "a,b"}),
+    lambda r: r["experiments"][0]["signatures"][0]["taxa"].append({"tax_id": 998}),  # not a number in its lineage
+    lambda r: r["experiments"][0]["signatures"][0]["taxa"].append({"tax_id": 2**31}),
+    lambda r: r["experiments"][0].update(n=2**31),
+    lambda r: r["experiments"][0]["signatures"][0].update(n=2**31),
+    lambda r: r["experiments"][0].update(n=True),
 ])
 async def test_records_that_could_never_be_published_are_not_saved(db, break_it):
     await curation.start(db, ANA, "200", new_record())
     record = copy.deepcopy(with_taxa(new_record(), 999))
     break_it(record)
     with pytest.raises(ValueError):
-        await curation.save(db, ANA, "200", record, 1, LINEAGE)
+        await curation.save(db, ANA, "200", record, 1, LINEAGE | {
+            998: ("bad|998", "d__Bacteria|g__X"), 2**31: (f"2|{2**31}", "d__Bacteria|g__X")})
     assert (await curation.get(db, "200"))["latest_version"] == 1
+
+
+async def test_na_is_saved_as_missing(db):
+    await curation.start(db, ANA, "200", new_record(title=" NA "))
+    record = with_taxa(new_record(title="NA"), 999)
+    record["experiments"][0]["fields"]["group0"] = "NA"
+    record["experiments"][0]["signatures"][0]["fields"]["source"] = "NA"
+    s = await curation.save(db, ANA, "200", record, 1, LINEAGE)
+    assert [v["record"]["fields"]["title"] for v in s["versions"]] == [None, None]
+    with pytest.raises(HasErrors) as e:
+        await curation.submit(db, ANA, "200", None, 2)
+    assert [f.path for f in e.value.findings] == ["title", "experiments/1/group0", "experiments/1/signatures/1/source"]
+    s = await submitted(db, "300")
+    with pytest.raises(NotAllowed, match="write a comment"):
+        await curation.return_(db, RITA, "300", s["last_event"], "NA")
+    with pytest.raises(ValueError, match="bad study ID"):
+        await curation.start(db, ANA, "NA", new_record("NA"))
 
 
 async def test_who_may_do_what_and_when(db):
     await curation.start(db, ANA, "200", new_record())
     with pytest.raises(HasErrors) as e:
-        await curation.submit(db, ANA, "200", None)
+        await curation.submit(db, ANA, "200", None, 1)
     assert [f.path for f in e.value.findings] == ["experiments"]
     record = with_taxa(new_record(), 999)
     with pytest.raises(NotAllowed, match="Only Ana"):
         await curation.save(db, BEN, "200", record, 1, LINEAGE)
     await curation.save(db, ANA, "200", record, 1, LINEAGE)
     with pytest.raises(NotAllowed, match="Only Ana"):
-        await curation.submit(db, BEN, "200", None)
+        await curation.submit(db, BEN, "200", None, 2)
     for act in (curation.approve, curation.return_):
         with pytest.raises(Frozen, match="is draft"):
             await act(db, RITA, "200", None, "x")
-    event = (await curation.submit(db, ANA, "200", None))["last_event"]
+    event = (await curation.submit(db, ANA, "200", None, 2))["last_event"]
     for act in (curation.approve, curation.return_):
         with pytest.raises(NotAllowed, match="Only a reviewer"):
             await act(db, BEN, "200", event, "x")
     with pytest.raises(Frozen, match="submitted"):
         await curation.save(db, ANA, "200", record, 2, LINEAGE)
     with pytest.raises(Frozen, match="already submitted"):
-        await curation.submit(db, ANA, "200", event)
+        await curation.submit(db, ANA, "200", event, 2)
     with pytest.raises(NotAllowed, match="write a comment"):
         await curation.return_(db, RITA, "200", event, " ")
     with pytest.raises(NotAllowed, match="not being curated"):
@@ -224,7 +247,7 @@ async def test_who_may_do_what_and_when(db):
 async def test_nobody_approves_their_own_work_since_the_last_publication(db):
     await curation.start(db, REX, "200", new_record())
     await curation.save(db, REX, "200", with_taxa(new_record(), 999), 1, LINEAGE)
-    event = (await curation.submit(db, REX, "200", None))["last_event"]
+    event = (await curation.submit(db, REX, "200", None, 2))["last_event"]
     with pytest.raises(NotAllowed, match="someone else"):
         await curation.approve(db, REX, "200", event)
     await curation.approve(db, RITA, "200", event)
@@ -233,7 +256,7 @@ async def test_nobody_approves_their_own_work_since_the_last_publication(db):
     assert (s["state"], s["curator"], s["latest_version"], s["published_version"]) == ("draft", "Ana", 3, 2)
     record = with_taxa(new_record(title="Corrected"), 999)
     await curation.save(db, ANA, "200", record, 3, LINEAGE)
-    s = await curation.submit(db, ANA, "200", s["last_event"])
+    s = await curation.submit(db, ANA, "200", s["last_event"], 4)
     assert await db.fetchval("select title from bsdb.study where study_id = '200'") == "New paper"  # until approved
     await curation.approve(db, REX, "200", s["last_event"])
     assert await db.fetchval("select title from bsdb.study where study_id = '200'") == "Corrected"
@@ -245,7 +268,7 @@ async def test_correcting_a_bugsigdb_study_until_bugsigdb_changes_it(db):
     record = copy.deepcopy(s["record"])
     record["fields"]["title"] = "Corrected"
     await curation.save(db, ANA, "100", record, 1, LINEAGE)
-    s = await curation.submit(db, ANA, "100", None)
+    s = await curation.submit(db, ANA, "100", None, 2)
     await curation.approve(db, RITA, "100", s["last_event"])
     shown = "select title, origin from bsdb.study where study_id = '100'"
     assert tuple(await db.fetchrow(shown)) == ("Corrected", "sandbox")
@@ -276,12 +299,59 @@ async def test_bugsigdb_overtakes_a_study_first_curated_here(db, theirs):
     await load(db, upstream("100"), theirs)
     assert await db.fetchval("select count(*) from bsdb.study where origin = 'sandbox'") == 0
     assert [s["overtaken"] for s in await curation.queue(db)] == [True]
+    # BugSigDB dropping it again brings nothing back without another review
+    await load(db, upstream("100"))
+    assert await studies(db) == {"100"}
+    s = await curation.start_correction(db, BEN, "200")
+    assert (s["record"]["fields"]["title"], s["overtaken"], s["published_version"]) == ("New paper", False, None)
+    await rebuild(db)
+    assert await studies(db) == {"100"}
+    s = await curation.submit(db, BEN, "200", s["last_event"], 3)
+    await curation.approve(db, RITA, "200", s["last_event"])
+    assert await studies(db) == {"100", "200"}
 
 
 async def test_a_study_with_a_doi_typed_with_a_trailing_space_is_overtaken(db):
     await approved(db, doi="10.1/new ")
     await load(db, upstream("100"), upstream("201", DOI="10.1/new"))
     assert await db.fetchval("select count(*) from bsdb.study where origin = 'sandbox'") == 0
+
+
+async def test_a_correction_stays_overtaken_when_bugsigdb_goes_back(db):
+    s = await curation.start_correction(db, ANA, "100")
+    record = copy.deepcopy(s["record"])
+    record["fields"]["title"] = "Corrected"
+    await curation.save(db, ANA, "100", record, 1, LINEAGE)
+    s = await curation.submit(db, ANA, "100", None, 2)
+    await curation.approve(db, RITA, "100", s["last_event"])
+    # a second correction is under way when BugSigDB changes the study: approving it doesn't bring it back either
+    s = await curation.start_correction(db, ANA, "100")
+    shown = "select title, origin from bsdb.study where study_id = '100'"
+    await load(db, upstream("100", Title="B"))
+    assert tuple(await db.fetchrow(shown)) == ("B", "bugsigdb")
+    await load(db, upstream("100"))
+    assert tuple(await db.fetchrow(shown)) == ("Paper 100", "bugsigdb")
+    s = await curation.submit(db, ANA, "100", s["last_event"], 3)
+    s = await curation.approve(db, RITA, "100", s["last_event"])
+    assert s["overtaken"]
+    assert tuple(await db.fetchrow(shown)) == ("Paper 100", "bugsigdb")
+    # only a new correction does, once approved
+    s = await curation.start_correction(db, ANA, "100")
+    assert (s["record"]["fields"]["title"], s["overtaken"]) == ("Paper 100", False)
+    await curation.save(db, ANA, "100", record, 4, LINEAGE)
+    s = await curation.submit(db, ANA, "100", s["last_event"], 5)
+    assert tuple(await db.fetchrow(shown)) == ("Paper 100", "bugsigdb")
+    await curation.approve(db, RITA, "100", s["last_event"])
+    assert tuple(await db.fetchrow(shown)) == ("Corrected", "sandbox")
+
+
+async def test_a_draft_with_a_wrong_pmid_is_not_overtaken_for_good(db):
+    await curation.start(db, ANA, "200", new_record())
+    s = await curation.save(db, ANA, "200", with_taxa(new_record(pmid="100"), 999), 1, LINEAGE)
+    assert s["overtaken"]
+    await load(db, upstream("100"))
+    s = await curation.save(db, ANA, "200", with_taxa(new_record(), 999), 2, LINEAGE)
+    assert not s["overtaken"]
 
 
 async def test_queue_filters(db):
@@ -337,6 +407,45 @@ async def test_race_two_studies_approved_during_a_refresh(connect):
     assert await studies(one) == {"100", "200", "300"}
 
 
+@pytest.mark.parametrize("act", ["save", "comment"])
+async def test_race_a_refresh_overtakes_a_study_someone_is_working_on(connect, act):
+    """Each locks the study's row and reads what the refresh replaces: without a common order that is a deadlock."""
+    refresh, curator = await connect(), await connect()
+    s = await curation.start_correction(curator, ANA, "100")
+    s = await curation.submit(curator, ANA, "100", None, 1)
+    s = await curation.approve(curator, RITA, "100", s["last_event"])
+    if act == "save":
+        s = await curation.start_correction(curator, ANA, "100")
+    tx = refresh.transaction()
+    await tx.start()
+    await store_source(refresh, [upstream("100", Title="B")], TRAITS)
+    task = asyncio.create_task({
+        "save": lambda: curation.save(curator, ANA, "100", s["record"], 2, s["lineage"]),
+        "comment": lambda: curation.comment(curator, ANA, "100", s["last_event"], "hello")}[act]())
+    assert await blocked(task)
+    await rebuild(refresh)
+    await tx.commit()
+    s = await task
+    assert (s["overtaken"], s["record"]["fields"]["title"]) == (True, "Paper 100")
+
+
+async def test_race_correcting_an_overtaken_study_during_a_rebuild(connect):
+    refresh, curator = await connect(), await connect()
+    s = await curation.start_correction(curator, ANA, "100")
+    s = await curation.submit(curator, ANA, "100", None, 1)
+    await curation.approve(curator, RITA, "100", s["last_event"])
+    await load(refresh, upstream("100", Title="B"))
+    tx = refresh.transaction()
+    await tx.start()
+    await refresh.execute(LOCK)
+    await refresh.execute("lock table bsdb.source_row in access exclusive mode")  # as the first step of SWAP does
+    correction = asyncio.create_task(curation.start_correction(curator, BEN, "100"))
+    assert await blocked(correction)
+    await rebuild(refresh)
+    await tx.commit()
+    assert (await correction)["record"]["fields"]["title"] == "B"
+
+
 async def studies(conn) -> set[str]:
     return {r["study_id"] for r in await conn.fetch("select study_id from bsdb.study")}
 
@@ -369,11 +478,21 @@ async def test_stale_approval_after_a_resubmission(connect):
     seen = await submitted(other)
     s = await curation.return_(other, REX, "200", seen["last_event"], "check the title")
     await curation.save(other, ANA, "200", with_taxa(new_record(title="Changed"), 999), 2, LINEAGE)
-    await curation.submit(other, ANA, "200", s["last_event"])
+    await curation.submit(other, ANA, "200", s["last_event"], 3)
     with pytest.raises(Stale) as e:
         await curation.approve(slow, RITA, "200", seen["last_event"])
     assert [(x["actor"], x["to_state"]) for x in e.value.since] == [("Rex", "returned"), ("Ana", "submitted")]
     assert (await curation.get(slow, "200"))["published_version"] is None
+
+
+async def test_stale_submit_after_a_save_in_another_tab(db):
+    await curation.start(db, ANA, "200", new_record())
+    await curation.save(db, ANA, "200", with_taxa(new_record(), 999), 1, LINEAGE)
+    await curation.save(db, ANA, "200", with_taxa(new_record(title="Other tab"), 999), 2, LINEAGE)
+    with pytest.raises(Stale) as e:
+        await curation.submit(db, ANA, "200", None, 2)
+    assert [(v["n"], v["record"]["fields"]["title"]) for v in e.value.since] == [(3, "Other tab")]
+    assert (await curation.get(db, "200"))["state"] == "draft"
 
 
 async def test_race_two_approvals(connect):
