@@ -52,8 +52,8 @@
       </div>
       <p class="hint">Taxa named in at least two signatures for this condition, most-reported first; bars split those
         signatures by direction in the case group. Counts use taxa as curated (a genus row counts signatures that name the genus, not its species).
-        {% if c.n_taxa > c.taxa|length %}Top {{ c.taxa|length }} of {{ c.n_taxa|num }}.{% endif %}
-        {% if c.body_sites %}{% set site = c.body_sites[0].body_site.split(',')[0]|lower %}To count studies instead, with species added to their genus: <a href="/matrix?site={{ site|urlq }}&amp;c={{ c.ontology_id|urlq }}">compare taxa and conditions in {{ site }}</a>.{% endif %}</p>
+        {% if c.n_taxa > c.taxa|length %}Top {{ c.taxa|length }} of {{ c.n_taxa|num }}.{% endif %}</p>
+      {% if c.body_sites %}{% set site = c.body_sites[0].body_site.split(',')[0]|lower %}<p class="hint"><a class="btn" href="/matrix?site={{ site|urlq }}&amp;c={{ c.ontology_id|urlq }}">Count studies instead, in {{ site }}</a></p>{% endif %}
       <div class="table-wrap">
         <table class="sigs ctaxa">
           <thead><tr><th scope="col">Taxon</th><th scope="col" class="dvh"><span class="down">◀ decreased</span> <span class="up">increased ▶</span></th><th scope="col" class="num">Studies</th></tr></thead>
