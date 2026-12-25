@@ -89,3 +89,14 @@
   It was changed on this site and is not part of BugSigDB. <a href="{{ x.original_url }}">See the original on BugSigDB ↗</a>
   {%- else %}<b>Sandbox study. This is not part of BugSigDB.</b> It was curated on this site.{% endif %}</p>{% endif %}
 {%- endmacro %}
+
+{# one cell of the matrix: studies by what they report, in words for whoever can't see the colors #}
+{% macro study_counts(x, total) -%}
+<span class="mx-n">
+  {%- for key, sign, words in [('decreased', '▼', 'only decreased'), ('both', '⇅', 'both directions'), ('increased', '▲', 'only increased')] -%}
+  <span class="mx-{{ key }}">{% if x[key] %}<span aria-hidden="true">{{ sign }} </span>{{ x[key] }}<span class="sr-only"> {{ words }}, </span>{% endif %}</span>
+  {%- endfor -%}
+</span>
+{%- if leaning(x) != 'few' %}<span class="mx-bar" aria-hidden="true">{% for key in ('decreased', 'both', 'increased') if x[key] %}<span class="mx-{{ key }}" style="flex: {{ x[key] }}"></span>{% endfor %}</span>{% endif %}
+<small>{{ x.n_studies }} of {{ total }}<span class="sr-only"> stud{{ "y" if total == 1 else "ies" }}</span>{% if leaning(x) == 'mixed' %}<b><span class="sr-only">, </span>mixed</b>{% elif leaning(x) == 'few' %}<span class="sr-only">, </span><i>too few to say</i>{% endif %}</small>
+{%- endmacro %}

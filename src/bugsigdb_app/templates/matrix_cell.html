@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import taxname, study_url, exp_url, dirbadge, study_counts, sandbox_badge, sandbox_count %}
+{% set n = x.n_studies %}
+{% block title %}{{ x.taxon.name }} in {{ x.condition.name }}, {{ site }} · BugSigDB Explorer{% endblock %}
+{% block main %}
+<div class="wrap page matrix">
+  <nav class="lineage" aria-label="Breadcrumb"><ol><li><a href="/matrix?{{ back }}">Compare conditions</a></li><li aria-current="page">Studies in one cell</li></ol></nav>
+  <h1 class="doc-title">{{ taxname(x.taxon) }} in <a href="/condition/{{ x.condition.ontology_id|urlq }}">{{ x.condition.name }}</a>, {{ site }}</h1>
+  <p class="lede"><b>{{ n }} of {{ x.condition.n_studies }}</b> stud{{ 'y' if x.condition.n_studies == 1 else 'ies' }} of this condition in {{ site }} report{{ 's' if n == 1 }} {{ x.taxon.name }} or a taxon below it:
+    <span class="mx-decreased">▼ {{ x.decreased }} only decreased</span>, <span class="mx-both">⇅ {{ x.both }} both directions</span>, <span class="mx-increased">▲ {{ x.increased }} only increased</span>.{{ sandbox_count(x.n_sandbox_studies, 'study') }}
+    {% if n and n < 3 %}<b>That is too few studies to say whether it goes up or down.</b>{% endif %}</p>
+  <p class="mx-caveat">“Increased” means higher in the first group named (group 1, the cases, which can be a treatment or a diet) than in the second.
+    The studies not listed here may have found no change or not looked: BugSigDB rarely records which.</p>
+  <ol class="mx-studies">
+    {% for s in x.studies %}
+    <li class="panel">
+      <h2><a href="{{ study_url(s.study_id) }}">{{ (s.title or s.study)|rich }}</a> <small>{{ s.year or 'year not recorded' }}</small>{{ sandbox_badge(s.origin) }}</h2>
+      <p class="mx-{{ s.reports }}"><b>{{ '⇅ Reports both directions' if s.reports == 'both' else ('▲' if s.reports == 'increased' else '▼') ~ ' Reports only ' ~ s.reports }}</b></p>
+      <ul>
+        {% for g in s.signatures %}
+        <li>{{ dirbadge(g.direction, long=true) }} in <b>{{ g.group1 or 'group 1' }}</b> compared with <b>{{ g.group0 or 'group 0' }}</b>,
+          listed as {% for name in g.listed_as %}<i>{{ name }}</i>{{ ', ' if not loop.last }}{% endfor %}
+          <small><a href="{{ exp_url(g.study_id, g.experiment_id) }}">Experiment {{ g.experiment_id }}</a>{% if g.host_species != 'Homo sapiens' %} · {{ g.host_species or 'host not recorded' }}{% endif %}{% if g.body_site|lower != site %} · {{ g.body_site|commas }}{% endif %}</small></li>
+        {% endfor %}
+      </ul>
+    </li>
+    {% endfor %}
+  </ol>
+  <p>See also: <a href="/matrix?site={{ site|urlq }}&amp;t={{ x.taxon.tax_id }}">{{ x.taxon.name }} in other conditions</a> ·
+    <a href="/matrix?site={{ site|urlq }}&amp;c={{ x.condition.ontology_id|urlq }}">other taxa in {{ x.condition.name }}</a></p>
+</div>
+{% endblock %}

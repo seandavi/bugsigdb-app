@@ -200,6 +200,18 @@ async def api_get_condition(ontology_id: str, taxa_limit: int = 150, min_signatu
     return found(await queries.get_condition(pool(), ontology_id, taxa_limit, min_signatures), "condition")
 
 
+@app.get("/api/matrix", tags=["conditions"])
+async def api_get_matrix(site: str = "feces", rank: str = "genus", c: web.Terms = (), t: web.Terms = (),
+                         n_conditions: int = 10, n_taxa: int = 25):
+    """How many studies report each taxon only increased, only decreased or both, in each condition at one body site.
+    `c` and `t` choose conditions and taxa by ID or name. A taxon's `cells` are in the order of `conditions`; null means
+    that no study reports it, which is not evidence of no change."""
+    if rank not in queries.MATRIX_RANKS:
+        raise HTTPException(422, f"rank must be one of {', '.join(queries.MATRIX_RANKS)}")
+    m = await queries.get_matrix(pool(), site, rank, c, t, max(1, min(n_conditions, 50)), max(1, min(n_taxa, 500)))
+    return {k: v for k, v in m.items() if k != "choices"}
+
+
 @app.get("/healthz")
 async def healthz():
     await pool().fetchval("select 1")

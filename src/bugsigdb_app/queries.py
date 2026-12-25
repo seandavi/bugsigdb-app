@@ -11,7 +11,8 @@ A rebuild replaces every table here, so read them only in a `snapshot`.
 
 import math
 import re
-from collections.abc import AsyncIterator
+from collections import Counter
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import quote
@@ -395,6 +396,120 @@ async def get_condition(pool: asyncpg.Pool, ontology_id: str, taxa_limit: int = 
             "n_experiments": sum(s["n_experiments"] for s in studies),
             "studies": rows(studies), "body_sites": rows(body_sites),
             "n_taxa": len(taxa), "taxa": taxa[:taxa_limit]}
+
+
+MATRIX_RANKS = ("genus", "species", "family", "phylum")
+# An experiment that sampled several sites ('Feces,Saliva') counts for each of them. $1 is one site, in lowercase.
+AT_SITE = "$1::text = any(string_to_array(lower(e.body_site), ','))"
+
+
+def choose(terms: Iterable[str], known: list[dict[str, Any]], key: str) -> tuple[list, list[dict[str, Any]]]:
+    """The `key`s of what a reader named by ID, name or part of a name; and the terms that fit none, or several."""
+    chosen, unclear = [], []
+    for term in dict.fromkeys(t.strip() for t in terms if t.strip()):
+        low = term.lower()
+        hits = ([x for x in known if str(x[key]).lower() == low] or [x for x in known if x["name"].lower() == low]
+                or [x for x in known if low in x["name"].lower()])
+        if len(hits) == 1:
+            chosen.append(hits[0][key])
+        else:
+            unclear.append({"term": term, "n": len(hits), "matches": hits[:8]})
+    return list(dict.fromkeys(chosen)), unclear
+
+
+async def get_matrix(pool: asyncpg.Pool, site: str = "feces", rank: str = "genus", conditions: Iterable[str] = (),
+                     taxa: Iterable[str] = (), n_conditions: int = 10, n_taxa: int = 25) -> dict[str, Any]:
+    """Taxa by conditions at one body site. A cell has the number of studies that report the taxon only increased, only
+    decreased, or both; descendants count for their taxon. `conditions` and `taxa` (any rank) are IDs or names; without
+    them, those with the most studies. `choices` is what a form can offer."""
+    site = site.strip().lower()
+    async with snapshot(pool) as c:
+        sites = rows(await c.fetch("""
+            select mode() within group (order by x) as name, count(distinct study_id) as n_studies
+            from bsdb.experiment, unnest(string_to_array(body_site, ',')) x group by lower(x) order by 2 desc, 1"""))
+        known = rows(await c.fetch(f"""
+            select cn.ontology_id, cn.name, count(distinct e.study_id) as n_studies,
+                   count(distinct e.study_id) filter (where e.study_id = {SANDBOX}) as n_sandbox_studies
+            from bsdb.condition cn join bsdb.experiment_condition ec using (ontology_id)
+            left join bsdb.experiment e on (e.study_id, e.experiment_id) = (ec.study_id, ec.experiment_id) and {AT_SITE}
+            group by 1, 2 order by 3 desc, 2""", site))
+        known_taxa = rows(await c.fetch(
+            "select tax_id, name, rank, n_studies from bsdb.taxon where n_studies > 0 order by n_studies desc, name"))
+        cols, unclear_conditions = choose(conditions, known, "ontology_id")
+        tax_ids, unclear_taxa = choose(taxa, known_taxa, "tax_id")
+        chosen = {"conditions": cols, "taxa": tax_ids}
+        if not cols and not tax_ids:
+            cols = [x["ontology_id"] for x in known[:n_conditions] if x["n_studies"]]
+        counts = await c.fetch(f"""
+            with sig as materialized (
+                select ec.ontology_id, s.study_id, s.bsdb_id, s.direction from bsdb.experiment e
+                join bsdb.experiment_condition ec using (study_id, experiment_id)
+                join bsdb.signature s using (study_id, experiment_id)
+                where {AT_SITE} and s.direction is not null and ($2::text[] = '{{}}' or ec.ontology_id = any($2))
+            ), counted as materialized (
+                select a.tax_id, a.ancestor_id from bsdb.taxon_ancestor a join bsdb.taxon t on t.tax_id = a.ancestor_id
+                where case when $3::int[] = '{{}}' then t.rank = $4 else t.tax_id = any($3) end
+            ), reported as (
+                select ontology_id, ancestor_id as tax_id, study_id, study_id = {SANDBOX} as sandbox,
+                       bool_or(direction = 'increased') as up, bool_or(direction = 'decreased') as down
+                from sig join bsdb.signature_taxon using (bsdb_id) join counted using (tax_id) group by 1, 2, 3
+            )
+            select ontology_id, tax_id, count(distinct study_id) as n_studies,
+                   count(*) filter (where up and not down) as increased,
+                   count(*) filter (where down and not up) as decreased, count(*) filter (where up and down) as both,
+                   count(*) filter (where sandbox) as n_sandbox_studies
+            from reported group by grouping sets ((ontology_id, tax_id), (ontology_id), (tax_id))
+            order by n_studies desc, ontology_id, tax_id""", site, cols, tax_ids, rank)
+    cols = cols or [r["ontology_id"] for r in counts if r["tax_id"] is None][:n_conditions]
+    ranked = [r["tax_id"] for r in counts if r["ontology_id"] is None]
+    cells = {(r["tax_id"], r["ontology_id"]): dict(r) for r in counts}
+    condition, taxon = {x["ontology_id"]: x for x in known}, {x["tax_id"]: x for x in known_taxa}
+    return {"body_site": next((s["name"] for s in sites if s["name"].lower() == site), site), "rank": rank,
+            "conditions": [condition[i] for i in cols],
+            "taxa": [{k: taxon[t][k] for k in ("tax_id", "name", "rank")} |
+                     {"cells": [cells.get((t, i)) for i in cols]} for t in tax_ids or ranked[:n_taxa]],
+            "n_taxa": len(ranked), "chosen": chosen,
+            "unclear": {"conditions": unclear_conditions, "taxa": unclear_taxa},
+            "choices": {"sites": sites, "conditions": [x for x in known if x["n_studies"]],
+                        "taxa": [x for x in known_taxa if x["rank"] == rank][:500]}}
+
+
+async def get_matrix_cell(pool: asyncpg.Pool, site: str, ontology_id: str, tax_id: int) -> dict[str, Any] | None:
+    """The studies behind one cell of `get_matrix`, each with the signatures that make it count."""
+    async with snapshot(pool) as c:
+        taxon = await c.fetchrow("select tax_id, name, rank from bsdb.taxon where tax_id = $1", tax_id)
+        condition = await c.fetchrow(f"""
+            select cn.ontology_id, cn.name, count(distinct e.study_id) as n_studies
+            from bsdb.condition cn left join (bsdb.experiment_condition ec
+                join bsdb.experiment e on (e.study_id, e.experiment_id) = (ec.study_id, ec.experiment_id) and {AT_SITE})
+                using (ontology_id)
+            where cn.ontology_id = $2 group by 1, 2""", site.strip().lower(), ontology_id)
+        if not taxon or not condition:
+            return None
+        signatures = await c.fetch(f"""
+            select s.study_id, s.experiment_id, s.signature_id, s.direction, e.group0, e.group1, e.host_species,
+                   e.body_site, y.title, y.name as study, y.year, y.pmid, y.origin,
+                   array_agg(t.name order by a.depth, t.name) as listed_as
+            from bsdb.experiment e join bsdb.experiment_condition ec using (study_id, experiment_id)
+            join bsdb.signature s using (study_id, experiment_id) join bsdb.study y using (study_id)
+            join bsdb.signature_taxon st using (bsdb_id)
+            join bsdb.taxon_ancestor a on a.tax_id = st.tax_id and a.ancestor_id = $3
+            join bsdb.taxon t on t.tax_id = st.tax_id
+            where {AT_SITE} and ec.ontology_id = $2 and s.direction is not null
+            group by s.bsdb_id, e.study_id, e.experiment_id, y.study_id
+            order by y.year desc nulls last, s.study_id, s.experiment_id, s.signature_id""",
+                                   site.strip().lower(), ontology_id, tax_id)
+    studies: dict[str, dict[str, Any]] = {}
+    for s in rows(signatures):
+        studies.setdefault(s["study_id"], {k: s[k] for k in ("study_id", "title", "study", "year", "pmid", "origin")}
+                           | {"signatures": []})["signatures"].append(s)
+    for s in studies.values():
+        directions = {x["direction"] for x in s["signatures"]}
+        s["reports"] = directions.pop() if len(directions) == 1 else "both"
+    said = Counter(s["reports"] for s in studies.values())
+    return {"taxon": dict(taxon), "condition": dict(condition), "studies": list(studies.values()),
+            "n_studies": len(studies), **{k: said[k] for k in ("increased", "decreased", "both")},
+            "n_sandbox_studies": sum(s["origin"] == "sandbox" for s in studies.values())}
 
 
 SEARCH_KINDS = ("taxon", "condition", "study")
