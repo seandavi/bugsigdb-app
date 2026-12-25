@@ -117,7 +117,7 @@
       <div class="panel-head"><h2>Subtaxa</h2></div>
       <ul class="chips">
         {% for c in t.children %}
-        <li><a href="/taxon/{{ c.tax_id }}"><span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span><b>{{ c.n_signatures|num }}</b>{{ sandbox_count(c.n_sandbox_signatures) }}</a></li>
+        <li><a href="/taxon/{{ c.tax_id }}"><span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span><b>{{ c.n_signatures|num }}</b>{% if c.n_sandbox_signatures %}{{ sandbox_count(c.n_sandbox_signatures) }}{% endif %}</a></li>
         {% endfor %}
       </ul>
     </section>
@@ -152,7 +152,7 @@
               <td class="cmp"><span>{{ s.group1 or '?' }}</span> <small>vs</small> <span>{{ s.group0 or '?' }}</span></td>
               <td>{{ s.body_site or '' }}</td>
               <td class="study">
-                <a href="{{ sig_url(s.study_id, s.experiment_id, s.signature_id) }}" title="{{ (s.title or '')|striptags }}">{{ (s.title or s.study_id)|truncate(70)|rich }}</a>{{ sandbox_badge(s.origin) }}
+                <a href="{{ sig_url(s.study_id, s.experiment_id, s.signature_id) }}" title="{{ (s.title or '')|striptags }}">{{ (s.title or s.study_id)|truncate(70)|rich }}</a>{% if s.origin == 'sandbox' %}{{ sandbox_badge(s.origin) }}{% endif %}
                 <small>{{ s.year or '' }}{% if s.pmid %} · <a href="https://pubmed.ncbi.nlm.nih.gov/{{ s.pmid }}/">PubMed</a>{% endif %}</small>
               </td>
               {% if t.n_signatures > t.n_direct %}<td>{% if s.via_tax_id != t.tax_id %}<a class="tax" href="/taxon/{{ s.via_tax_id }}">{{ s.via_name }}</a>{% else %}<span class="muted tax{{ ' it' if t.rank in ITALIC_RANKS }}">{{ t.name }}</span>{% endif %}</td>{% endif %}

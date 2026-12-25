@@ -37,7 +37,7 @@
       <div class="panel-head"><h2>Taxa</h2><p class="legend">ranked by how many {{ '' if g.taxa|sum(attribute='n_sandbox_signatures') else 'BugSigDB ' }}signatures name them</p></div>
       <ul class="taxlist">
         {% for x in g.taxa %}
-        <li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a>{% if x.rank %} <span class="rank rank-{{ x.rank }}">{{ x.rank }}</span>{% endif %}<span class="n">{{ x.n_signatures|num }}{{ sandbox_count(x.n_sandbox_signatures) }}</span></li>
+        <li><a href="/taxon/{{ x.tax_id }}"><span class="tax{{ ' it' if x.rank in ITALIC_RANKS }}">{{ x.name }}</span></a>{% if x.rank %} <span class="rank rank-{{ x.rank }}">{{ x.rank }}</span>{% endif %}<span class="n">{{ x.n_signatures|num }}{% if x.n_sandbox_signatures %}{{ sandbox_count(x.n_sandbox_signatures) }}{% endif %}</span></li>
         {% else %}<li class="muted">No taxa recorded.</li>{% endfor %}
       </ul>
     </section>
@@ -54,7 +54,7 @@
             <td>{{ dirbadge(x.direction) }}</td>
             <td class="simcell"><span class="hbar"><span style="width: {{ (100 * x.jaccard)|round(1) }}%"></span></span><small>{{ x.shared }} shared · {{ '%.2f'|format(x.jaccard) }}</small></td>
             <td>{{ (x.condition or '—')|commas }}</td>
-            <td class="study"><a href="{{ sig_url(x.study_id, x.experiment_id, x.signature_id) }}">{{ (x.title or x.study_id)|truncate(70)|rich }}</a>{{ sandbox_badge(x.origin) }}<small>{{ x.year or '' }} · bsdb:{{ x.study_id }}/{{ x.experiment_id }}/{{ x.signature_id }}</small></td>
+            <td class="study"><a href="{{ sig_url(x.study_id, x.experiment_id, x.signature_id) }}">{{ (x.title or x.study_id)|truncate(70)|rich }}</a>{% if x.origin == 'sandbox' %}{{ sandbox_badge(x.origin) }}{% endif %}<small>{{ x.year or '' }} · bsdb:{{ x.study_id }}/{{ x.experiment_id }}/{{ x.signature_id }}</small></td>
           </tr>
           {% endfor %}
           </tbody>

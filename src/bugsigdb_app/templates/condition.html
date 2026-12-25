@@ -86,7 +86,7 @@
           <tbody>
           {% for s in c.studies %}
           <tr>
-            <td class="study"><a href="{{ study_url(s.study_id) }}">{{ (s.title or s.name)|rich }}</a>{{ sandbox_badge(s.origin) }}{% if s.pmid %}<small>PMID {{ s.pmid }}</small>{% endif %}</td>
+            <td class="study"><a href="{{ study_url(s.study_id) }}">{{ (s.title or s.name)|rich }}</a>{% if s.origin == 'sandbox' %}{{ sandbox_badge(s.origin) }}{% endif %}{% if s.pmid %}<small>PMID {{ s.pmid }}</small>{% endif %}</td>
             <td class="num">{{ s.year or '' }}</td>
             <td class="num">{{ s.n_experiments }}</td>
             <td class="num">{{ s.n_signatures }}</td>
