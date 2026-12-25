@@ -1,0 +1,20 @@
+{% extends "curate/layout.html" %}
+{% block title %}Who is doing this? · BugSigDB Explorer{% endblock %}
+{% block content %}
+<div class="wrap page curate">
+  <div class="notice bad" role="alert" tabindex="-1" data-focus><p><b>Nothing was done: {% if was %}you opened that page as {{ was.name }}, and now you are {{ who.name if who else 'nobody' }}.{% else %}that page did not say who you were.{% endif %}</b></p>
+    <p>Someone was chosen in another tab, or the choice has expired. What you typed is not lost.</p></div>
+  <section class="panel">
+    <form method="post" action="/curate/person">
+      <input type="hidden" name="next" value="{{ action }}">
+      {% for name, value in pairs %}{% if name == 'comment' %}
+      <div class="field"><label for="comment">Your comment</label><textarea id="comment" name="comment" rows="3">{{ '\n' }}{{ value }}</textarea></div>
+      {% elif '\n' in value %}<textarea name="{{ name }}" hidden>{{ '\n' }}{{ value }}</textarea>
+      {% else %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}{% endfor %}
+      {% if was %}<input type="hidden" name="person" value="{{ was.name }}">
+      <p class="actions"><button class="btn primary" name="retry" value="1">Be {{ was.name }} again and go on</button> <span class="status" role="status" data-status></span></p>{% endif %}
+      <p><a href="{{ action if action not in ('/curate/new', '/curate/correct') else '/curate' }}">{{ 'Stay ' ~ who.name if who else 'Choose who you are' }} and open the page again</a>, without what you typed.</p>
+    </form>
+  </section>
+</div>
+{% endblock %}

@@ -450,6 +450,109 @@ async def test_an_overtaken_study_is_not_revived_while_bugsigdb_has_the_paper_un
         await curation.start_correction(db, ANA, "200")
 
 
+async def test_an_undecided_name_never_reaches_a_reviewer(db):
+    await curation.start(db, ANA, "200", new_record())
+    record = with_taxa(new_record(), 999)
+    odd = {"tax_id": None, "name": "odd", "undecided": True}
+    record["experiments"][0]["signatures"][0]["taxa"].append(odd)
+    s = await curation.save(db, ANA, "200", record, 1, LINEAGE)
+    assert s["record"] == record
+    with pytest.raises(HasErrors, match="1 error"):
+        await curation.submit(db, ANA, "200", None, 2)
+    # keeping it is only a warning, and the export has it as BugSigDB writes such names
+    del odd["undecided"]
+    await curation.save(db, ANA, "200", record, 2, LINEAGE)
+    s = await curation.submit(db, ANA, "200", None, 3)
+    await curation.approve(db, RITA, "200", s["last_event"])
+    [(_, published, lineage)] = await curation.published(db)
+    [row] = to_rows(published, lineage)
+    assert (row["NCBI Taxonomy IDs"], row["MetaPhlAn taxon names"]) == (NEW[0] + ";", NEW[1] + ",odd")
+
+
+async def test_a_name_with_its_lineage_but_no_id_survives_a_correction(db):
+    """The dump can have such a name: it is one taxon, not two."""
+    theirs = upstream("100", NCBI_Taxonomy_IDs=FAECALI[0] + ";", MetaPhlAn_taxon_names=FAECALI[1] + ",g__Unknown|s__Unknown species")
+    await load(db, theirs)
+    s = await curation.start_correction(db, ANA, "100")
+    s["record"]["fields"]["title"] = "Corrected"
+    await curation.save(db, ANA, "100", s["record"], 1, s["lineage"])
+    s = await curation.submit(db, ANA, "100", None, 2)
+    await curation.approve(db, RITA, "100", s["last_event"])
+    [(_, published, lineage)] = await curation.published(db)
+    assert to_rows(published, lineage)[0]["MetaPhlAn taxon names"] == theirs["MetaPhlAn taxon names"]
+
+
+async def test_discarding_a_study_never_published_here(db):
+    await curation.start(db, ANA, "200", new_record())
+    s = await curation.save(db, ANA, "200", with_taxa(new_record(), 999), 1, LINEAGE)
+    with pytest.raises(NotAllowed, match="Only Ana"):
+        await curation.discard(db, REX, "200", None, 2)
+    with pytest.raises(Stale):
+        await curation.discard(db, ANA, "200", None, 1)
+    s = await curation.submit(db, ANA, "200", None, 2)
+    with pytest.raises(Frozen, match="submitted"):
+        await curation.discard(db, ANA, "200", s["last_event"], 2)
+    s = await curation.return_(db, RITA, "200", s["last_event"], "not this paper")
+    with pytest.raises(Stale):
+        await curation.discard(db, ANA, "200", None, 2)
+    assert await curation.discard(db, ANA, "200", s["last_event"], 2) is None
+    assert (await curation.get(db, "200"), await curation.queue(db)) == (None, [])
+    assert await db.fetchval("select (select count(*) from curation.version) + (select count(*) from curation.event)") == 0
+    assert (await curation.start(db, BEN, "200", new_record()))["latest_version"] == 1  # anyone can start it again
+    # a correction that BugSigDB overtook: gone too, and the next one starts from what BugSigDB has now
+    await curation.start_correction(db, ANA, "100")
+    await load(db, upstream("100", Title="B"))
+    assert (await curation.get(db, "100"))["overtaken"]
+    assert await curation.discard(db, ANA, "100", None, 1) is None
+    s = await curation.start_correction(db, ANA, "100")
+    assert (s["record"]["fields"]["title"], s["overtaken"]) == ("B", False)
+
+
+async def test_discarding_a_correction_of_a_published_study(db):
+    s = await approved(db)
+    before = await credits(db, "200")
+    with pytest.raises(Frozen, match="no draft"):
+        await curation.discard(db, ANA, "200", s["last_event"], 2)
+    s = await curation.start_correction(db, REX, "200")
+    s = await curation.save(db, REX, "200", with_taxa(new_record(title="Worse"), 216851), 3, LINEAGE)
+    s = await curation.discard(db, REX, "200", s["last_event"], 4)
+    assert (s["state"], s["overtaken"], s["record"]["fields"]["title"]) == ("published", False, "New paper")
+    assert [v["record"]["fields"]["title"] for v in s["versions"]] == ["New paper", "New paper", "New paper", "Worse", "New paper"]
+    assert [(e["actor"], e["from_state"], e["to_state"]) for e in s["events"]][2:] == [("Rex", "draft", "published")]
+    # nothing changes for readers, now or after a rebuild, nor who gets credit
+    await rebuild(db)
+    assert await credits(db, "200") == before
+    assert await db.fetchval("select title from bsdb.study where study_id = '200'") == "New paper"
+    # Rex wrote nothing of the next correction, so they can approve it
+    s = await curation.start_correction(db, BEN, "200")
+    assert s["record"]["fields"]["title"] == "New paper"
+    s = await curation.save(db, BEN, "200", with_taxa(new_record(), 216851), 6, LINEAGE)
+    s = await curation.submit(db, BEN, "200", s["last_event"], 7)
+    await curation.approve(db, REX, "200", s["last_event"])
+    assert await credits(db, "200") == {"bsdb:200/1/1": ("Reviewed", "Ana", today(), "Complete", "Ben", "Rex")}
+
+
+async def test_discarding_brings_no_overtaken_publication_back(db):
+    await approved(db)
+    await load(db, upstream("100"), upstream("200", Title="Theirs"))
+    for _ in range(2):
+        s = await curation.start_correction(db, ANA, "200")
+        assert (s["record"]["fields"]["title"], s["overtaken"]) == ("Theirs", False)
+        s = await curation.discard(db, ANA, "200", s["last_event"], s["latest_version"])
+        assert (s["state"], s["overtaken"], s["record"]["fields"]["title"]) == ("published", True, "New paper")
+        await rebuild(db)
+        assert await db.fetchval("select title from bsdb.study where study_id = '200'") == "Theirs"
+    # a second correction under way when BugSigDB overtakes the first
+    s = await curation.start_correction(db, ANA, "100")
+    s = await curation.submit(db, ANA, "100", None, 1)
+    s = await curation.approve(db, RITA, "100", s["last_event"])
+    s = await curation.start_correction(db, ANA, "100")
+    await load(db, upstream("100", Title="B"))
+    s = await curation.discard(db, ANA, "100", s["last_event"], 2)
+    assert (s["state"], s["overtaken"]) == ("published", True)
+    assert (await curation.start_correction(db, ANA, "100"))["record"]["fields"]["title"] == "B"
+
+
 async def test_queue_filters(db):
     await submitted(db)
     await curation.start(db, BEN, "300", new_record("300"))

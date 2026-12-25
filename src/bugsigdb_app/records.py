@@ -9,6 +9,9 @@ A record is one study as a nested document, the shape people edit and the unit t
 `from_rows` and `to_rows` are inverses (rows that would not survive the trip are refused), so the CSV export and publishing (which feeds a record's
 rows to the same loader as the public dump) share one path. Field values stay the dump's own text;
 checking them is `checks`' job, not this module's. Blank is None.
+
+A taxon without an NCBI ID is {"tax_id": None, "name": ...}, in a draft also with "undecided": True while its curator has
+not said whether to keep it so. `checks` lets no such study be submitted, so it never gets into rows.
 """
 
 from collections.abc import Iterable, Mapping

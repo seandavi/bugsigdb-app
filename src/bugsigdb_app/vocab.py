@@ -6,6 +6,7 @@ listed the term or taxon itself (not its descendants) when `just vocab` last ran
 
 import re
 from collections import defaultdict
+from difflib import SequenceMatcher
 from typing import Any
 
 # Strain and specimen codes are most of NCBI's names: the typo scan skips them unless the query has a digit too
@@ -14,6 +15,7 @@ TAXON_TYPOS = "norm !~ '[0-9]'"  # vocab_load builds a partial index on exactly 
 PREFIX = {"domain": "d", "kingdom": "k", "phylum": "p", "class": "c", "order": "o", "family": "f",
           "genus": "g", "species": "s", "strain": "t", "subfamily": "s", "subspecies": "s"}
 ANIMALS_AND_PLANTS = {33208, 33090}
+PLAIN_GROUPS = {2: "bacteria", 2157: "archaea", 10239: "viruses", 33208: "animals", 33090: "plants", 4751: "fungi"}
 
 _RANK_PREFIX = re.compile(r"^\s*([dkpcofgst])__?", re.IGNORECASE)
 
@@ -122,8 +124,21 @@ async def _search_taxa(db, q: str, limit: int, where: str, used: str) -> list[di
 
 
 async def search_taxa(db, q: str, limit: int = 20) -> list[dict[str, Any]]:
-    """NCBI taxa by scientific name, synonym or tax ID (also a merged one): tax_id, name, rank, matched, n_used."""
-    return await _search_taxa(db, q, limit, "true", "n_used")
+    """NCBI taxa by scientific name, synonym or tax ID (also a merged one): tax_id, name, rank, matched, n_used, group."""
+    return await _with_groups(db, await _search_taxa(db, q, limit, "true", "n_used"))
+
+
+async def _with_groups(db, taxa: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Adds `group`, to tell namesakes apart: "Arthropoda, animals" (the phylum and a plain word), or None."""
+    phyla, plain = {}, {}
+    for r in await db.fetch(_ANCESTORS + """
+            select up.start, t.tax_id, t.name, t.rank = 'phylum' as phylum from up join vocab.taxon t using (tax_id)
+            where t.rank = 'phylum' or t.tax_id = any($2::int[])""", list({t["tax_id"] for t in taxa}), list(PLAIN_GROUPS)):
+        if r["phylum"]:
+            phyla[r["start"]] = r["name"]
+        else:
+            plain[r["start"]] = PLAIN_GROUPS[r["tax_id"]]
+    return [t | {"group": ", ".join(g[t["tax_id"]] for g in (phyla, plain) if t["tax_id"] in g) or None} for t in taxa]
 
 
 async def search_terms(db, kind: str, q: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -167,7 +182,7 @@ def _rank_fits(hint: str | None, rank: str) -> bool:
 
 
 async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
-    """One {input, status, candidates} per line of a pasted list, in order.
+    """One {input, status, candidates} per line of a pasted list, in order. Candidates are as in `search_taxa`.
 
     status: exact (scientific name or current ID), synonym (other name or merged ID), ambiguous (several
     taxa), none. For exact and synonym, candidates[0] is the match; any others are alternatives the form must
@@ -214,9 +229,14 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
                  | {"matched": None if h["is_label"] else h["hit"]} for h in (best + others or hits)]
         if not best and tries and isinstance(tries[-1], str):
             seen = {c["tax_id"] for c in found}
-            found += [c for c in await search_taxa(db, tries[-1], 5) if c["tax_id"] not in seen]
+            # a pasted name is whole, so the closest one comes first, not the ones that start with it as in a search:
+            # for "Bacilus" that is Bacillus, not the phages NCBI files under "Bacilus phage ..."
+            near = [c for c in await _search_taxa(db, tries[-1], 60, "true", "n_used") if c["tax_id"] not in seen]
+            found += sorted(near, reverse=True, key=lambda c: SequenceMatcher(
+                None, tries[-1], norm(c["matched"] or c["name"])).ratio())[:5]
         out.append({"input": line, "status": status, "candidates": found})
-    return out
+    groups = iter(await _with_groups(db, [c for m in out for c in m["candidates"]]))
+    return [m | {"candidates": [next(groups) for _ in m["candidates"]]} for m in out]
 
 
 _ANCESTORS = """

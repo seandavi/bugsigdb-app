@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block topsearch %}{% endblock %}
+{% block main %}
+<script src="/static/curate.js?v=3" defer></script>
+<div class="whobar">
+  <div class="wrap">
+    <p><b>Practice area.</b> Nothing here changes bugsigdb.org.</p>
+    {% if who %}
+    <p>You are <b>{{ who.name }}</b> ({{ 'reviewer' if who.reviewer else 'curator' }}) · <a href="/curate">Curation home</a> · <a href="/curate?next={{ request.url.path|urlq }}#who">Switch person</a></p>
+    {% endif %}
+  </div>
+</div>
+{% block content %}{% endblock %}
+{% endblock %}

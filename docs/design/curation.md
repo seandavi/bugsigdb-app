@@ -56,7 +56,7 @@ first. Readers wait for the swap alone, not for the build, and for any reader th
 |---|---|---|
 | `study` | study being curated | study ID, state, curator, latest and published version, what it was based on, when BugSigDB overtook it |
 | `version` | save | the whole record and the lineage of each of its taxa, author, time |
-| `event` | submission, return, approval, comment | who, when, from and to state, comment, version |
+| `event` | submission, return, approval, comment, discarded correction | who, when, from and to state, comment, version |
 
 A version carries its taxa's lineages, resolved when they were picked, so an approved version always
 exports the same way whatever happens to the taxonomy.
@@ -65,12 +65,27 @@ exports the same way whatever happens to the taxonomy.
 study can be saved; a submitted one is frozen. Editing a published study starts a new draft, and the
 published version stays visible until the next approval.
 
+**Discarding a draft.** Its curator can give up a draft or returned study (`discard`), after a page that says what is lost.
+It is also the way out when BugSigDB overtook the draft: a new correction then starts from what BugSigDB has.
+
+| The study was | After discarding |
+|---|---|
+| never published here | deleted, with its versions and events; it is no longer in the list, and anyone can start it again |
+| published here | published again: its last publication is copied to a new version, and an event says who discarded the draft. The draft's versions stay in the history |
+| published here, then overtaken by BugSigDB | the same, and still overtaken: readers keep seeing BugSigDB's |
+
+The copy keeps the rule that a study in state published has its published version last. Nobody gets credit for it, and
+whoever wrote only the discarded draft can approve the next one. The site is not rebuilt, since nothing on it changes.
+
 **Who.** Any curator can edit a draft they started. Approving or returning takes the reviewer role, and
 nobody approves a study they wrote any version of since its last publication. In development the actor is
-one of a few fixed people, chosen in the app but held by the server in a signed cookie.
+one of a few fixed people, chosen in the app but held by the server in a signed cookie. Each form also says who it was
+opened as. If that is not who the cookie names, because someone else was chosen in another tab, nothing is done: the
+answer is a page with everything that was sent, which offers to be the first person again and go on.
 
 **Stale actions fail.** A save names the version it started from, and a transition names the event it
 responds to. A submission names both, because a save in another tab is not an event. If either is no longer the latest, nothing changes and the person is told what happened since.
+The forms name a version by its number and time, because after a discard the same number can be another draft's.
 
 **When upstream has the study too.** A correction remembers a hash of the upstream content it started from.
 It replaces the upstream study only while that is unchanged; once BugSigDB changes that study, or adds one with the
@@ -111,10 +126,31 @@ experiment alone credits nobody on the signatures. The submitter, submission dat
 **Missing values.** The dump writes NA for a missing value, so NA typed into a field counts as missing: the checks
 treat it that way, and it is saved as blank.
 
+**Taxa without an NCBI ID.** A pasted name that matches nothing is undecided: it can be saved in a draft, but is an error
+at submission. The curator chooses the taxon, leaves the name out, or keeps it because NCBI has no ID for it, which is only
+a warning. Names without an ID that BugSigDB already has count as kept, with their exact text. The dump has no column for
+this and needs none: no undecided name can be published. Where two taxa have the same name and rank (*Bacillus* is also a
+genus of stick insects), the choices show their phylum, a plain word such as "animals", and the NCBI ID.
+
 **Modules.** `curation.py` owns states, versions and rules, with no HTTP. `checks.py` takes a record and
-returns findings (error or warning, with the path of the field). `curate_web.py` and templates are thin.
+returns findings (error or warning, with the path of the field). `curate_forms.py` reads a posted form onto a record.
+`curate_web.py` and templates are thin.
 Vocabularies (`vocab` schema) come from a separate load that uses `metacurator` and
 `bugsigdb-curation-tools` as pinned dependencies; the web image does not carry them.
+
+**Forms.** The study page shows everything; each experiment, and the paper, is edited on a page of its own, so the study
+with 200 experiments is as quick to edit as one with 2. A form posts all it has, and the server reads it onto the version
+it was opened from: what was not touched keeps its exact text (tested on real studies of BugSigDB). If something is unclear (a term with
+several meanings, a pasted name) or refused, the answer is the same page with everything typed still in it, so the pages
+work without a script. `curate.js` adds picking while typing, sends forms without leaving the page, and keeps a copy of
+unsaved typing in the browser. It locks a form while it is being sent, because the answer replaces it; if there is no
+answer within a minute, the form is unlocked as it was.
+
+**Two tabs.** When another tab saved since the form was opened, `curate_forms.merge` compares both with the version the
+form came from, field by field and signature by signature. What only one of them changed is kept. Where both changed the
+same thing in different ways, the person chooses, and nothing is saved until they have. A term and its ID are one thing,
+and so is the list of taxa of a signature. If each tab added a signature, both stay. If one removed what the other
+changed, the person is asked.
 
 **Known limits.** Publishing rebuilds the whole `bsdb` schema, a few seconds today, and
 someone who saves a draft meanwhile waits for it. Records are whole

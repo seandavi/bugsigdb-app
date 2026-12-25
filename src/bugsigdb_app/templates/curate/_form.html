@@ -1,0 +1,149 @@
+{# Building blocks of the curation forms. Everything a form shows is in its inputs, so posting it loses nothing. #}
+
+{% macro findings(items) -%}
+{% for x in items or [] %}<p class="finding {{ x.level }}"><b>{{ 'Fix' if x.level == 'error' else 'Check' }}:</b> {{ x.message }}</p>{% endfor %}
+{%- endmacro %}
+
+{% macro refused(refusal, since=[], lineage={}, conflicts=[]) -%}
+{% if refusal or conflicts %}
+<div class="notice bad" role="alert" tabindex="-1" data-focus>
+  <p><b>{{ refusal or 'Another tab changed the same thing. Choose which one to keep.' }}</b></p>
+  {% for c in conflicts %}
+  <fieldset class="conflict"><legend>{{ c.label }}</legend>
+    <input type="hidden" name="conflict" value="{{ c.path }}">
+    <label class="opt"><input type="radio" name="keep.{{ c.path }}" value="mine"> <span>Mine, as below: <b>{{ c.mine }}</b></span></label>
+    <label class="opt"><input type="radio" name="keep.{{ c.path }}" value="theirs"> <span>The other tab’s: <b>{{ c.theirs }}</b></span></label>
+  </fieldset>
+  {% endfor %}
+  {{ caller() if caller }}
+</div>
+{% endif %}
+{% if since %}
+<details class="notice"><summary>Another tab saved changes here after you opened this page. They are already in the form below{{ ', except where you have to choose' if conflicts }}.</summary>{{ change_list(since, lineage) }}</details>
+{% endif %}
+{%- endmacro %}
+
+{% macro same_person(who) %}<input type="hidden" name="person" value="{{ who.name }}">{% endmacro %}
+
+{% macro taxon(t, lineage) -%}
+{% if t.tax_id %}{% set x = taxon_name(t.tax_id, lineage) %}<span class="tax{{ ' it' if x.italic }}">{{ x.name }}</span>{% else %}<span class="unmatched">{{ t.name or 'unnamed' }} ({{ 'not decided yet' if t.undecided else 'no NCBI ID' }})</span>{% endif %}
+{%- endmacro %}
+
+{% macro direction(fields, d) -%}
+{% if d in ('increased', 'decreased') %}<span class="dirb {{ 'up' if d == 'increased' else 'down' }}">{{ '▲' if d == 'increased' else '▼' }} {{ sentence(fields, d) }}</span>{% else %}<span class="dirb na">{{ d or 'Direction not given' }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro signature(e, s, lineage) -%}
+<div class="sigblock">
+  <p class="sigblock-head">Signature {{ s.n }} {{ direction(e.fields, s.fields.direction) }}</p>
+  <p class="hint">{{ s.taxa|length }} tax{{ 'on' if s.taxa|length == 1 else 'a' }}{% if s.fields.source %} · {{ s.fields.source }}{% endif %}{% if s.fields.description %} · {{ s.fields.description }}{% endif %}</p>
+  <ul class="names">{% for t in s.taxa %}<li>{{ taxon(t, lineage) }}</li>{% endfor %}</ul>
+</div>
+{%- endmacro %}
+
+{% macro facts(e, fields) -%}
+<dl class="facts">
+  {% for f in fields if e.fields.get(f.key) %}<div><dt>{{ f.label }}</dt><dd>{{ shown(f.key, e.fields[f.key]) }}</dd></div>{% endfor %}
+</dl>
+{%- endmacro %}
+
+{% macro versus(e) -%}
+{{ e.fields.group1 or 'Group 1' }}{% if e.fields.n1 %} <small>n={{ e.fields.n1 }}</small>{% endif %} <small>vs</small> {{ e.fields.group0 or 'Group 0' }}{% if e.fields.n0 %} <small>n={{ e.fields.n0 }}</small>{% endif %}
+{%- endmacro %}
+
+{% macro change_list(groups, lineage, fields=[]) -%}
+{% for g in groups %}
+<section class="change">
+  <h3>{% if g.n %}Experiment {{ g.n }} <small>{{ versus(g.e) }}</small>{% else %}The paper{% endif %}</h3>
+  <dl>
+  {% for i in g['items'] %}
+    {% if i.whole %}
+    <dt>{{ i.label }}: {{ 'added' if i.is_new else 'removed' }}</dt>
+    <dd class="{{ 'was' if not i.is_new }}">
+      {% if i.whole.signatures is defined %}{{ facts(i.whole, fields) }}{% for s in i.whole.signatures %}{{ signature(i.whole, s, lineage) }}{% endfor %}
+      {% else %}{{ signature(i.e, i.whole, lineage) }}{% endif %}
+    </dd>
+    {% else %}
+    <dt>{{ i.label }}</dt>
+    <dd>
+      {% if i.added is defined %}
+      {% if i.added %}<p>Added: <ins>{% for t in i.added %}{{ taxon(t, lineage) }}{{ ', ' if not loop.last }}{% endfor %}</ins></p>{% endif %}
+      {% if i.removed %}<p>Removed: <del>{% for t in i.removed %}{{ taxon(t, lineage) }}{{ ', ' if not loop.last }}{% endfor %}</del></p>{% endif %}
+      {% else %}
+      <p>Was: <del>{{ i.old or 'empty' }}</del></p><p>Now: <ins>{{ i.new or 'empty' }}</ins></p>
+      {% endif %}
+    </dd>
+    {% endif %}
+  {% endfor %}
+  </dl>
+</section>
+{% else %}<p>Nothing.</p>{% endfor %}
+{%- endmacro %}
+
+{# --- inputs --- #}
+
+{% macro picker(name, id, kind, values, ask=None, text='', list=None, placeholder='', single=False, more='') -%}
+<div class="picker" data-picker="{{ name }}" data-kind="{{ kind }}"{% if single %} data-single{% endif %}>
+  <ul class="picked">
+    {% for v in values %}<li><label><input type="checkbox" name="{{ name }}" value="{{ v.value }}" checked> <span>{{ v.label }}</span>{% if v.note %} <small>{{ v.note }}</small>{% endif %}</label></li>{% endfor %}
+  </ul>
+  <div class="combo"><input type="text" id="{{ id }}" name="add.{{ name }}" value="{{ ask.text if ask else text }}" autocomplete="off" autocapitalize="none" spellcheck="false"{% if list %} list="{{ list }}"{% endif %} placeholder="{{ placeholder }}" aria-describedby="{{ id }}-help"></div>
+  {% if ask %}
+  <div class="ask" role="group" aria-label="Which one do you mean?" data-focus tabindex="-1">
+    <input type="hidden" name="asked.{{ name }}" value="{{ ask.text }}">
+    {% if ask.options %}<p><b>Which one is “{{ ask.text }}”?</b> Choose one, or type another name above.</p>
+    {% for o in ask.options %}<label class="opt"><input type="radio" name="choose.{{ name }}" value="{{ o.value }}"> <span>{{ o.label }}</span>{% if o.matched %} <small>also called {{ o.matched }}</small>{% endif %} <small>{{ o.note }}</small></label>{% endfor %}
+    {% else %}<p><b>Nothing is called “{{ ask.text }}”.</b> Try a more general name or another spelling, or empty the box to save without it.</p>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro field(f, fields, found={}, asks={}, allowed={}, prefix='', path='') -%}
+{% set name = prefix ~ f.key %}{% set id = 'f-' ~ name|replace('.', '-') %}{% set value = fields.get(f.key) or '' %}
+<div class="field field-{{ f.kind }}{{ ' has-error' if found.get(path ~ f.key)|selectattr('level', 'equalto', 'error')|list }}">
+  <label for="{{ id }}{{ '-from' if f.kind == 'region' }}">{{ f.label }}</label>
+  {% if f.help %}<p class="help" id="{{ id }}-help">{{ f.help }}</p>{% endif %}
+  {% if f.kind == 'long' %}
+  <textarea id="{{ id }}" name="{{ name }}" rows="2" aria-describedby="{{ id }}-help">{{ '\n' }}{{ value }}</textarea>
+  {% elif f.kind == 'one' %}
+  <select id="{{ id }}" name="{{ name }}" aria-describedby="{{ id }}-help">
+    <option value="">{{ 'Not reported' if not f.help else 'Not chosen' }}</option>
+    {% for v in allowed.get(f.key, []) %}<option value="{{ v }}"{{ ' selected' if v == value }}>{{ shown(f.key, v) }}</option>{% endfor %}
+    {% if value and value not in allowed.get(f.key, []) %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+  </select>
+  {% elif f.kind == 'region' %}
+  <div class="region">
+    {% for end, at in [('from', value[:1]), ('to', value[-1:])] %}
+    <label class="inline" for="{{ id }}-{{ end }}">{{ end }}</label>
+    <select id="{{ id }}-{{ end }}" name="{{ name }}.{{ end }}"><option value=""></option>{% for i in '123456789' %}<option value="{{ i }}"{{ ' selected' if i == at }}>V{{ i }}</option>{% endfor %}</select>
+    {% endfor %}
+  </div>
+  {% elif f.kind == 'many' %}
+  {% set values = [] %}{% for v in split_values(value) %}{% set _ = values.append({'value': v, 'label': v}) %}{% endfor %}
+  {{ picker(name, id, '', values, list='list-' ~ f.key, placeholder='Type or choose') }}
+  {% elif f.kind == 'host' %}
+  {{ picker(name, id, f.key, [{'value': value, 'label': value}] if value else [], ask=asks.get(f.key), single=True, placeholder='Type a name') }}
+  {% elif f.kind == 'term' %}
+  {% set pairs = parse_conditions(fields.get(f.key), fields.get(f.ids)) %}
+  {% set values = [] %}{% for i, label in pairs %}{% set _ = values.append({'value': i ~ '|' ~ label, 'label': label or i, 'note': i if label}) %}{% endfor %}
+  {{ picker(name, id, f.key, values, ask=asks.get(f.key), text='' if pairs else value, placeholder='Type a name') }}
+  {% else %}
+  <input type="text" id="{{ id }}" name="{{ name }}" value="{{ value }}"{% if f.kind == 'number' %} inputmode="decimal" class="short"{% endif %} aria-describedby="{{ id }}-help" autocomplete="off">
+  {% endif %}
+  {{ findings(found.get(path ~ f.key)) }}
+</div>
+{%- endmacro %}
+
+{% macro datalists(fields, allowed) -%}
+{% for f in fields if f.kind == 'many' %}<datalist id="list-{{ f.key }}">{% for v in allowed.get(f.key, []) %}<option value="{{ v }}">{% endfor %}</datalist>{% endfor %}
+{%- endmacro %}
+
+{# The first button in a form is what Enter presses #}
+{% macro enter_saves() %}<button class="sr-only" name="do" value="save" tabindex="-1" aria-hidden="true">Save</button>{% endmacro %}
+
+{% macro savebar(label, back) -%}
+<div class="savebar">
+  <div class="wrap"><button class="btn primary" name="do" value="save">{{ label }}</button> <a href="{{ back }}">Leave without saving</a> <span class="status" role="status" data-status></span></div>
+</div>
+{%- endmacro %}

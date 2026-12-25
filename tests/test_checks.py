@@ -86,6 +86,19 @@ def test_structure_and_taxa():
     assert [(f.level, f.path) for f in check(record | {"experiments": []})] == [("error", "experiments")]
 
 
+def test_a_name_without_an_id_must_be_kept_on_purpose():
+    record = good()
+    taxa = record["experiments"][0]["signatures"][0]["taxa"]
+    taxa.append({"tax_id": None, "name": "odd", "undecided": True})
+    (f,) = check(record)
+    assert (f.level, f.path) == ("error", "experiments/1/signatures/1/taxa")
+    assert "1 pasted name is not decided yet" in f.message
+    taxa.append({"tax_id": None, "name": "from BugSigDB"})
+    assert [f.level for f in check(record)] == ["error", "warning"]
+    del taxa[1]["undecided"]
+    assert [f.level for f in check(record)] == ["warning"]
+
+
 def test_split_values_keeps_comma_space():
     assert split_values("cross-sectional observational, not case-control,meta-analysis") == [
         "cross-sectional observational, not case-control", "meta-analysis"]

@@ -26,8 +26,8 @@ vocab:
     uv run --group vocab python -m bugsigdb_app.vocab_load
 
 dev:
-    uv run uvicorn bugsigdb_app.app:app --reload --port ${DEV_PORT:-8043}
+    CURATION=1 CURATION_SECRET=dev uv run uvicorn bugsigdb_app.app:app --reload --port ${DEV_PORT:-8043}
 
 test:
     uv run ruff check
-    uv run --group vocab pytest -q
+    uv run --group vocab pytest -q  # the browser tests need `uv run playwright install chromium` once

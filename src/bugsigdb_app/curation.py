@@ -223,6 +223,33 @@ async def approve(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id:
         return await get(c, study_id)
 
 
+async def discard(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: str, last_event: int | None,
+                  version: int) -> dict[str, Any] | None:
+    """Give up a draft, naming what the person saw as `submit` does. A study never published here is deleted, and None
+    returned. Otherwise its last publication is copied to a new version and is the published one again; the draft stays in
+    the history. If a correction had replaced an overtaken publication, that one is overtaken again."""
+    async with _transaction(db) as c:
+        study = await _locked(c, study_id, last_event)
+        await _need_latest(c, study, version)
+        if study["state"] not in ("draft", "returned"):
+            raise Frozen(f"This study is {study['state']}, so there is no draft to discard.")
+        _only_curator(study, actor)
+        last = await c.fetchrow("""
+            select v.* from curation.version v join curation.event e on e.study_id = v.study_id and e.version = v.n
+            where v.study_id = $1 and e.to_state = 'published' order by v.n desc limit 1""", study_id)
+        if last is None:
+            for table in ("event", "version", "study"):
+                await c.execute(f"delete from curation.{table} where study_id = $1", study_id)
+            return None
+        await _add_version(c, actor, study_id, version + 1, json.loads(last["record"]), _lineage(last["lineage"]))
+        study = await c.fetchrow("""
+            update curation.study set latest_version = $2, published_version = $2,
+                overtaken_at = case when published_version is null then now() else overtaken_at end
+            where study_id = $1 returning *""", study_id, version + 1)
+        # `study` still has the draft's state, so the event says what it was
+        return await _record_event(c, study, actor, "published", None)
+
+
 async def comment(db: asyncpg.Pool | asyncpg.Connection, actor: Actor, study_id: str, last_event: int | None,
                   comment: str) -> dict[str, Any]:
     async with _transaction(db) as c:
@@ -287,8 +314,8 @@ def _credited(study: dict[str, Any], upstream: Record | None) -> Record:
     start = study["upstream_version"] or 0
     before = upstream or (study["versions"][start - 1]["record"] if start else None)
     for event in study["events"]:
-        if event["to_state"] != "published" or event["version"] <= start:
-            continue  # a comment on a published study gets here, but changes no signature
+        if (event["from_state"], event["to_state"]) != ("submitted", "published") or event["version"] <= start:
+            continue  # nobody gets credit for a comment, or for discarding a draft
         version = study["versions"][event["version"] - 1]
         record = copy.deepcopy(version["record"])
         record["fields"]["review_state"] = "Reviewed"
@@ -391,7 +418,8 @@ def _storable(study_id: str, record: Record, lineage: Lineages) -> None:
             fields(s, SIGNATURE_FIELDS)
             for t in s["taxa"]:
                 if t["tax_id"] is None:
-                    need(not set(t["name"]) & set(",;|"), f"taxon name {t['name']!r} has a separator in it")
+                    # the dump has names like "g__Unknown|s__Unknown species" too; what separates taxa can't be in one
+                    need(not set(t["name"]) & set(",;"), f"taxon name {t['name']!r} has a separator in it")
                     continue
                 ids, names = lineage.get(t["tax_id"], ("", ""))
                 need(ids.split("|")[-1] == str(t["tax_id"]) and ids.count("|") == names.count("|")

@@ -25,7 +25,8 @@ Data fixed upstream shows up here after the next load.
    just up      # Postgres + app in Docker; app on http://127.0.0.1:8042
    just load    # fetch the public exports into Postgres (~5 s)
    just vocab   # optional: terms and taxa for curation forms (~4 GB cache in ~/.cache/bugsigdb)
-   just dev     # optional: app with auto-reload on http://127.0.0.1:8043
+   just dev     # optional: app with auto-reload and the curation pages (/curate) on http://127.0.0.1:8043
+   uv run playwright install chromium   # once, for the browser tests
    just test
    ```
 
@@ -43,11 +44,12 @@ Data fixed upstream shows up here after the next load.
   then swaps it in. Data shaping and quirks of the exports live here.
 - `src/bugsigdb_app/curation.py` (drafts, review, publishing), `checks.py` (what is wrong with a record) and
   `records.py` (a study as one document) are the start of curating studies in the app: see
-  [docs/design/curation.md](docs/design/curation.md).
+  [docs/design/curation.md](docs/design/curation.md). `curate_web.py`, `curate_forms.py` (a posted form to a record),
+  `papers.py` (citations from Europe PMC), `templates/curate/` and `static/curate.js` are its pages, served with `CURATION=1`.
 - `src/bugsigdb_app/queries.py` holds every read query. The HTML pages, the REST API and the
   MCP tools all call these functions, so a new capability usually starts here.
 - `src/bugsigdb_app/app.py` (REST + MCP) and `web.py` + `templates/` (HTML) are thin layers on top.
-- `static/` has one stylesheet and one small script; there is no frontend build step.
+- `static/` has one stylesheet and two small scripts; there is no frontend build step.
 
 The app is read-only by design: [BugSigDB](https://bugsigdb.org) is the source of truth, and each
 load replaces the database.
