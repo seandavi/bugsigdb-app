@@ -94,6 +94,15 @@ def from_rows(rows: Iterable[Row]) -> dict[str, Record]:
     return records
 
 
+def without_na(record: Record) -> Record:
+    """A copy with None in every field where a person wrote NA, or only spaces."""
+    def clean(item: dict[str, Any], **parts: Any) -> dict[str, Any]:
+        return item | {"fields": {k: v if v and na(v.strip()) else None for k, v in item["fields"].items()}} | parts
+
+    return clean(record, experiments=[clean(e, signatures=[clean(s) for s in e["signatures"]])
+                                      for e in record["experiments"]])
+
+
 def to_rows(record: Record, lineage: Lineages) -> list[Row]:
     """The record as full_dump rows: one per signature, or one for an experiment that has none."""
     rows = []

@@ -10,7 +10,8 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from bugsigdb_app.load import parse_conditions
+from bugsigdb_app.load import na, parse_conditions
+from bugsigdb_app.records import without_na
 
 ALPHA_DIVERSITY = ("pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness")
 FIXED = {"direction": ("increased", "decreased"), "mht": ("TRUE", "FALSE")} | dict.fromkeys(
@@ -39,6 +40,7 @@ def is_number(text: str, low: float, high: float) -> bool:
 def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None = None) -> list[Finding]:
     """`allowed` maps field names, as in the record, to their known values; an unknown one is a warning, since
     BugSigDB adds values on request."""
+    record = without_na(record)
     found: list[Finding] = []
 
     def error(path: str, message: str) -> None:
@@ -111,9 +113,10 @@ def _experiment(path: str, f: dict[str, str | None], error, warn) -> None:
     if not f.get("host_species"):
         error(f"{path}host_species", "The host species is missing; 'Not specified' is allowed.")
     for key, ids, what in (("condition", "condition_ids", "condition"), ("body_site", "uberon_id", "body site")):
+        pairs = parse_conditions(f.get(key), f.get(ids))
         if not f.get(key):
             warn(path + key, f"The {what} is missing.")
-        elif not f.get(ids) or not all(name for _, name in parse_conditions(f[key], f[ids])):
+        elif not pairs or not all(na(i) and na(name) for i, name in pairs):
             error(path + key, f"Each {what} needs its ontology ID.")
     for key, n, what in (("group0", "n0", "group 0 (the reference)"), ("group1", "n1", "group 1 (the cases)")):
         if not f.get(key):

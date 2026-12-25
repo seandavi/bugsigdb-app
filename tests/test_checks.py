@@ -29,6 +29,8 @@ def test_a_complete_record_has_no_findings():
 
 @pytest.mark.parametrize("where, changes, level, path", [
     ("study", {"title": None}, "error", "title"),
+    ("study", {"title": "NA"}, "error", "title"),
+    ("study", {"title": "  "}, "error", "title"),
     ("study", {"design": None}, "error", "design"),
     ("study", {"pmid": "0123"}, "error", "pmid"),
     ("study", {"pmid": "2"}, "warning", "pmid"),
@@ -36,7 +38,11 @@ def test_a_complete_record_has_no_findings():
     ("study", {"doi": "https://doi.org/10.1/x"}, "warning", "doi"),
     ("study", {"year": "26"}, "error", "year"),
     ("experiment", {"condition_ids": "MONDO:1,MONDO:2"}, "error", "experiments/1/condition"),
+    ("experiment", {"condition_ids": "NA"}, "error", "experiments/1/condition"),
+    ("experiment", {"condition": "A,B", "condition_ids": "MONDO:1,NA"}, "error", "experiments/1/condition"),
+    ("experiment", {"condition": "NA"}, "warning", "experiments/1/condition"),
     ("experiment", {"uberon_id": None}, "error", "experiments/1/body_site"),
+    ("experiment", {"uberon_id": "NA"}, "error", "experiments/1/body_site"),
     ("experiment", {"condition": None}, "warning", "experiments/1/condition"),
     ("experiment", {"group0": None}, "error", "experiments/1/group0"),
     ("experiment", {"group0": "Cases"}, "error", "experiments/1/group1"),
@@ -55,6 +61,7 @@ def test_a_complete_record_has_no_findings():
     ("signature", {"direction": None}, "error", "experiments/1/signatures/1/direction"),
     ("signature", {"direction": "up"}, "error", "experiments/1/signatures/1/direction"),
     ("signature", {"source": None}, "error", "experiments/1/signatures/1/source"),
+    ("signature", {"source": "NA"}, "error", "experiments/1/signatures/1/source"),
 ])
 def test_one_problem_gives_one_finding(where, changes, level, path):
     record = good()
