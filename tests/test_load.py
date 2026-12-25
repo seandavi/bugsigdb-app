@@ -1,4 +1,14 @@
-from bugsigdb_app.load import build_bsdb, closure, drop_duplicate_ids, parse_bsdb_id, parse_conditions, parse_taxa
+import pytest
+
+from bugsigdb_app.load import (
+    build_bsdb,
+    closure,
+    content_hash,
+    drop_duplicate_ids,
+    parse_bsdb_id,
+    parse_conditions,
+    parse_taxa,
+)
 
 IDS = "1783272|201174|1760;1783272|201174|1761"
 NAMES = "k__Bacillati|p__Actinomycetota|c__Actinomycetes,k__Bacillati|p__Actinomycetota|c__Other"
@@ -70,3 +80,26 @@ def test_drop_duplicate_ids_keeps_the_fuller_row():
     blank, full, other = row("bsdb:1/1/1", ids="NA", names="NA"), row("bsdb:1/1/1"), row("bsdb:1/1/2")
     assert drop_duplicate_ids([blank, other, full]) == [full, other]
     assert drop_duplicate_ids([full, blank]) == [full]
+
+
+UNRESOLVED = {"ids": "2|1239;", "names": "d__Bacteria|p__Bacillota,odd"}
+
+
+@pytest.mark.parametrize("changes, changed", [
+    ({"Curation method": "Manual", "Reviewer": "Someone", "Review state": "Reviewed", "Curator": "X"}, False),
+    ({"NCBI Taxonomy IDs": ";1239", "MetaPhlAn taxon names": "odd,p__Bacillota"}, False),  # lineage and order
+    ({"Quality control tag": "Retracted paper"}, True),
+    ({"Title": "Other"}, True),
+    ({"Abundance in Group 1": "decreased"}, True),
+    ({"NCBI Taxonomy IDs": "2|1240;", "MetaPhlAn taxon names": "d__Bacteria|p__Other,odd"}, True),
+    ({"NCBI Taxonomy IDs": "2|1239;", "MetaPhlAn taxon names": "d__Bacteria|p__Bacillota,odder"}, True),
+    ({"A new column": "x"}, True),
+])
+def test_content_hash_ignores_provenance_and_lineage(changes, changed):
+    old = row("bsdb:1/1/1", **UNRESOLVED)
+    assert (content_hash([old | changes]) != content_hash([old])) == changed
+
+
+def test_content_hash_of_several_rows():
+    a, b = row("bsdb:1/1/1"), row("bsdb:1/1/2")
+    assert content_hash([a, b]) == content_hash([b, a]) != content_hash([a])
