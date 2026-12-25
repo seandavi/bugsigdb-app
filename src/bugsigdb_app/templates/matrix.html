@@ -84,7 +84,7 @@
         {% for t in m.taxa %}
         <tr><th scope="row">{{ taxname(t) }}{% if m.chosen.taxa %} {{ rank(t.rank) }}{% endif %}{% if names.count(t.name) > 1 %} <small>NCBI {{ t.tax_id }}</small>{% endif %}</th>
           {% for x in m.conditions %}{% set cell = t.cells[loop.index0] %}
-          {% if cell %}<td class="mx-cell {{ leaning(cell) }}"><a href="/matrix/studies/{{ x.ontology_id|urlq }}/{{ t.tax_id }}?{{ query() }}"><span class="sr-only">{{ t.name }}, {{ x.name }}: </span>{{ study_counts(cell, x.n_studies) }}{{ sandbox_count(cell.n_sandbox_studies) }}</a></td>
+          {% if cell %}<td class="mx-cell {{ leaning(cell) }}"><a href="/matrix/studies/{{ x.ontology_id|urlq }}/{{ t.tax_id }}?{{ query() }}"><span class="sr-only">{{ t.name }}{% if names.count(t.name) > 1 %} (NCBI {{ t.tax_id }}){% endif %}, {{ x.name }}: </span>{{ study_counts(cell, x.n_studies) }}{{ sandbox_count(cell.n_sandbox_studies) }}</a></td>
           {%- else %}<td class="mx-cell none"><span aria-hidden="true">–</span><span class="sr-only">no study reports it</span></td>{% endif %}
           {% endfor %}</tr>
         {% endfor %}

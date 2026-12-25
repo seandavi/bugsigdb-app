@@ -150,8 +150,8 @@ app.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
 @app.exception_handler(asyncpg.DataError)
 async def impossible_id(request: Request, exc: asyncpg.DataError):
     """An address with a number too large for the database, or a NUL character: nothing has that ID."""
-    if request.method != "GET":
-        raise exc
+    if request.method != "GET" or type(exc) not in (asyncpg.DataError, asyncpg.CharacterNotInRepertoireError):
+        raise exc  # its subclasses are errors in a query
     if request.url.path.startswith("/api/"):
         return JSONResponse({"detail": "not found"}, 404)
     return web.render(request, "404.html", status=404, what=request.url.path)
