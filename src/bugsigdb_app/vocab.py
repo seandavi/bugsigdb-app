@@ -7,9 +7,9 @@ listed the term or taxon itself (not its descendants) when `just vocab` last ran
 import re
 from typing import Any
 
-# rank -> MetaPhlAn prefix, as the dump writes it: it labels subfamily and subspecies s__ (BugSigDB#375)
 # Strain and specimen codes are most of NCBI's names: the typo scan skips them unless the query has a digit too
 TAXON_TYPOS = "norm !~ '[0-9]'"  # vocab_load builds a partial index on exactly this
+# rank -> MetaPhlAn prefix, as the dump writes it: it labels subfamily and subspecies s__ (BugSigDB#375)
 PREFIX = {"domain": "d", "kingdom": "k", "phylum": "p", "class": "c", "order": "o", "family": "f",
           "genus": "g", "species": "s", "strain": "t", "subfamily": "s", "subspecies": "s"}
 # prefix of a pasted name -> ranks it may mean (older lists write k__Bacteria, now a domain)
@@ -84,7 +84,7 @@ async def _search(db, q: str, ident: Any, limit: int, typos: str = "true", **par
         return []
     hits = [dict(r) for r in await db.fetch(_search_sql(**parts), q, limit, q + "\U0010ffff", ident)]
     # ponytail: skip the slower all-names typo scan when something starts with what was typed
-    if len(q) >= 4 and not any(h["near"] for h in hits):
+    if len(q) >= 4 and not q.isdecimal() and not any(h["near"] for h in hits):
         seen = {h["id"] for h in hits}
         more = await _typo_search(db, _search_sql(**parts, fuzzy=typos), q, limit)
         hits = sorted(hits + [dict(r) for r in more if r["id"] not in seen], key=_rank)

@@ -29,7 +29,7 @@ from bugsigdb_app.vocab import TAXON_TYPOS, norm
 # metacurator's own default (the bbop-sqlite bucket) now answers 403
 SEMSQL_URL = "https://semanticsql.berkeleybop.io"
 ONTOLOGIES = ["efo", "mondo", "uberon"]
-NCBI_RELEASE = os.environ.get("NCBI_TAXDUMP_RELEASE", "2026-07-01")
+NCBI_RELEASE = "2026-07-01"
 # the kinds of ID BugSigDB uses for conditions; the rest of what EFO imports (genes, proteins, ...) is left out
 # (an ID of another kind that BugSigDB does use is kept too)
 CONDITION_PREFIXES = {"EFO", "MONDO", "HP", "OBA", "CHEBI", "GO", "NCBITAXON", "CL", "ORPHANET", "OBI", "PATO",
@@ -41,7 +41,9 @@ ENUMS = {"study_design": "StudyDesignEnum", "sequencing_type": "SequencingTypeEn
          **dict.fromkeys(("pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness"),
                          "AlphaDiversityChangeEnum")}
 EXPERIMENT_VALUES = ["sequencing_type", "platform", "transformation", "test", "matched_on", "confounders",
-                     "location", "pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness"]
+                     "location", "pielou", "shannon", "chao1", "simpson", "inverse_simpson", "richness"]# NCBI files many outdated names only with who named them: "Clostridium difficile (Hall and O'Toole 1935) ..."
+CITED = re.compile(r"""^((?:Candidatus )?\[?[A-Z][a-z]+\]?(?: [a-z][a-z-]+)*(?: subsp\. [a-z-]+)?)"""
+                   r"""\s+(?:corrig\. )?\(?["']?[A-Z][a-z'].*\b(?:1[789]|20)\d\d\)?$""")
 
 SCHEMA = """
 create table term (
@@ -69,7 +71,7 @@ create table allowed (field text not null, value text not null, n integer not nu
 POST = f"""
 create extension if not exists pg_trgm with schema public;
 create index on term (upper(id));
-create index on term_name (norm);
+create index on term_name (kind, norm);
 create index on term_name (upper(id));
 create index on term_name using gin (norm public.gin_trgm_ops) where kind = 'condition';
 create index on term_name using gin (norm public.gin_trgm_ops) where kind = 'body_site';
@@ -190,6 +192,14 @@ def term_rows(used: dict, terms: dict, synonyms: dict) -> tuple[list, list]:
     return out, names
 
 
+def with_bare_names(names: list[tuple]):
+    """(tax_id, name, class) rows, each cited synonym followed by the name without its citation."""
+    for tax_id, name, name_class in names:
+        yield tax_id, name, name_class
+        if name_class != "scientific name" and (cited := CITED.match(name)):
+            yield tax_id, cited[1], name_class
+
+
 def taxon_rows(path, used: dict) -> dict:
     """Rows of `taxon`, `merged` and a generator of `taxon_name` rows, plus host species that aren't NCBI names."""
     db = duckdb.connect(str(path), read_only=True)
@@ -215,7 +225,7 @@ def taxon_rows(path, used: dict) -> dict:
     scientific = {t: n for t, n, c in names if c == "scientific name"}
     gone = sorted(set(experiments) - set(scientific))
     if gone:
-        print(f"{len(gone)} taxa used in BugSigDB are not in NCBI {NCBI_RELEASE}: {gone}")
+        print(f"{len(gone)} taxa used in BugSigDB are not in this NCBI taxdump: {gone}")
 
     by_norm = defaultdict(list)
     wanted = {norm(h) for h in used["hosts"]}
@@ -233,7 +243,7 @@ def taxon_rows(path, used: dict) -> dict:
     return {
         "taxon": [(t, p, scientific[t], rank, t in hosts, n_used.get(t, 0), n_host.get(t, 0)) for t, p, rank in nodes],
         "taxon_name": ((t, name, norm(name), c == "scientific name", c in ("includes", "in-part"), t in hosts,
-                        n_used.get(t, 0), n_host.get(t, 0)) for t, name, c in names),
+                        n_used.get(t, 0), n_host.get(t, 0)) for t, name, c in with_bare_names(names)),
         "merged": list(merged.items()),
         "unnamed_hosts": unnamed,
     }
