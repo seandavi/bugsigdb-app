@@ -96,7 +96,10 @@ def check(record: dict[str, Any], allowed: Mapping[str, Collection[str]] | None 
                 error(f"{path_s}source", "Say which table or figure of the paper this comes from.")
             ids = Counter(t["tax_id"] for t in s["taxa"])
             unknown = ids.pop(None, 0)
-            if unknown:
+            if undecided := sum(bool(t.get("undecided")) for t in s["taxa"]):
+                error(f"{path_s}taxa", f"{undecided} pasted name{'s are' if undecided > 1 else ' is'} not decided yet: "
+                      "choose the taxon, keep the name without an ID, or leave it out.")
+            if unknown > undecided:
                 warn(f"{path_s}taxa", "Some taxa have no NCBI ID.")
             if not ids:
                 error(f"{path_s}taxa", "A signature needs at least one taxon with an NCBI ID.")
