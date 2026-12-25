@@ -109,10 +109,13 @@ def start(page: Page, pmid: str) -> None:
 
 
 def pick(page: Page, label: str, typed: str) -> None:
-    """With the keyboard alone: type, wait for the list, Enter."""
+    """With the keyboard alone: type, wait for the list, go to the first if it is only a suggestion, Enter."""
     box = page.get_by_label(label, exact=True)
     box.focus()
     page.keyboard.type(typed)
+    expect(box).to_have_attribute("aria-expanded", "true")
+    if not box.get_attribute("aria-activedescendant"):
+        page.keyboard.press("ArrowDown")
     expect(box).to_have_attribute("aria-activedescendant", re.compile("list-0"))
     page.keyboard.press("Enter")
     expect(box).to_have_value("")
@@ -299,9 +302,15 @@ def test_the_term_picker_by_keyboard(site, browser):
     page.get_by_role("link", name="Add the first experiment").click()
     box = page.get_by_role("combobox", name="Condition")
     box.focus()
+    # a suggestion is not taken for the answer
+    page.keyboard.type("asthm")
+    option = page.locator(".suggest").get_by_role("option").first
+    expect(option).to_contain_text("asthma")
+    expect(option).to_have_attribute("aria-selected", "false")
+    page.keyboard.press("Enter")
+    expect(box).to_have_value("asthm")
     page.keyboard.type("a")
-    page.keyboard.type("sthma")
-    expect(page.get_by_role("option").first).to_have_attribute("aria-selected", "true")
+    expect(option).to_have_attribute("aria-selected", "true")
     page.keyboard.press("Escape")
     expect(box).to_have_attribute("aria-expanded", "false")
     page.keyboard.press("ArrowDown")  # opens it again
@@ -314,6 +323,15 @@ def test_the_term_picker_by_keyboard(site, browser):
     expect(picked).to_be_focused()
     page.keyboard.press("Space")
     expect(picked).not_to_be_checked()
+    # so too in a list the page has whole, which also says how often BugSigDB uses each
+    test = page.get_by_role("combobox", name="Statistical test")
+    test.fill("lef")
+    expect(option).to_have_text("LEfSe 1 use")
+    page.keyboard.press("Enter")
+    expect(test).to_have_value("lef")
+    test.fill("lefse")
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("checkbox", name="LEfSe")).to_be_checked()
     # half a word and Enter neither picks nor saves
     box.fill("xyzzy")
     page.keyboard.press("Enter")

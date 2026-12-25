@@ -251,9 +251,9 @@ def grouped(findings: list[Finding], prefix: str = "") -> dict[str, list[Finding
     return out
 
 
-async def allowed(db: Any) -> dict[str, list[str]]:
+async def allowed(db: Any) -> dict[str, dict[str, int]]:
     lists = [f.key for f in (*forms.PAPER, *forms.EXPERIMENT) if f.kind in forms.LISTS and f.key != "mht"]
-    return {key: await vocab.allowed(db, key) for key in lists} | {"mht": ["TRUE", "FALSE"]}
+    return {key: await vocab.allowed(db, key) for key in lists} | {"mht": {"TRUE": 0, "FALSE": 0}}
 
 
 async def found(db: Any, study_id: str) -> dict[str, Any]:

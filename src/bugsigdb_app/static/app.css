@@ -501,8 +501,10 @@ section[id] { scroll-margin-top: 120px; }
 
 .combo { position: relative; }
 .combo .suggest small { color: var(--muted); }
-.combo .suggest .lbl { white-space: normal; }
-.combo .suggest .n { white-space: nowrap; }
+.combo .suggest li { flex-wrap: wrap; gap: 0 .6rem; }
+.combo .suggest .lbl { white-space: normal; overflow-wrap: anywhere; }
+.combo .suggest .n { text-align: right; }
+.combo .suggest .what { display: block; }
 .picked { list-style: none; margin: 0 0 .4rem; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
 .picked:empty { display: none; }
 .picked li > label { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; min-height: 36px; padding: .25rem .7rem; border: 1px solid var(--line); border-radius: 9px; background: color-mix(in srgb, var(--brand) 9%, transparent); cursor: pointer; }

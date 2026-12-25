@@ -6,12 +6,13 @@ const ITALIC = ["genus", "species", "strain"];
 const body = (form) => new URLSearchParams(new FormData(form));
 
 // --- pick terms as you type ---
-// Down and Up move, Enter takes the marked one, Escape closes. Picked ones are ticked boxes above the input.
+// Down and Up move, Enter takes the marked one, Escape closes. Picked ones are ticked boxes above the input. Only a
+// label or synonym that is just what was typed is marked from the start: the others are suggestions.
 function picker(root) {
   const input = root.querySelector(".combo input");
   const picked = root.querySelector(".picked");
   const kind = root.dataset.kind;
-  const known = input.list && [...input.list.options].map((o) => ({ value: o.value, label: o.value }));
+  const known = input.list && [...input.list.options].map((o) => ({ value: o.value, label: o.value, n: Number(o.dataset.n) }));
   input.removeAttribute("list");
   const list = el("ul", "suggest");
   list.id = input.id + "-list";
@@ -63,6 +64,7 @@ function picker(root) {
       const name = el("span", "lbl");
       name.append(el("span", ITALIC.includes(o.note) ? "it" : "", o.label));
       if (o.matched) name.append(el("small", "", " also called " + o.matched));
+      if (o.definition) name.append(el("small", "what", o.definition));
       li.append(name, " ", el("span", "n", [o.note, o.apart, o.n ? `${o.n.toLocaleString()} use${o.n === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")));
       li.addEventListener("mousedown", (e) => { e.preventDefault(); take(o); });
       return li;
@@ -71,14 +73,15 @@ function picker(root) {
     input.setAttribute("aria-expanded", String(!!found.length));
     problem.textContent = !none || !q ? "" : `Nothing found for “${q}”. Try fewer letters or another name.`;
     said.textContent = found.length ? `${found.length} to choose from` : "";
-    mark(!none && q ? 0 : -1);
+    mark(q ? found.findIndex((o) => o.exact) : -1);
   };
   const search = async () => {
     clearTimeout(timer);
     const q = input.value.trim(), mine = ++seq;
     if (known) {
-      const low = q.toLowerCase(), hits = known.filter((o) => o.label.toLowerCase().includes(low));
-      hits.sort((a, b) => b.label.toLowerCase().startsWith(low) - a.label.toLowerCase().startsWith(low));
+      const low = q.toLowerCase(), hits = known.filter((o) => o.label.toLowerCase().includes(low))
+        .map((o) => ({ ...o, exact: o.label.toLowerCase() === low }));
+      hits.sort((a, b) => b.exact - a.exact || b.label.toLowerCase().startsWith(low) - a.label.toLowerCase().startsWith(low));
       if (q && !known.some((o) => o.label.toLowerCase() === low)) hits.splice(20, Infinity, { value: q, label: q, note: "not in BugSigDB’s list: add it anyway" });
       return show(hits.slice(0, 21), q);
     }

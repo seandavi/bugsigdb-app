@@ -92,7 +92,7 @@
   <div class="ask" role="group" aria-label="Which one do you mean?" data-focus tabindex="-1">
     <input type="hidden" name="asked.{{ name }}" value="{{ ask.text }}">
     {% if ask.options %}<p><b>Which one is “{{ ask.text }}”?</b> Choose one, or type another name above.</p>
-    {% for o in ask.options %}<label class="opt"><input type="radio" name="choose.{{ name }}" value="{{ o.value }}"> <span>{{ o.label }}</span>{% if o.matched %} <small>also called {{ o.matched }}</small>{% endif %} <small>{{ o.note }}</small></label>{% endfor %}
+    {% for o in ask.options %}<label class="opt"><input type="radio" name="choose.{{ name }}" value="{{ o.value }}"> <span>{{ o.label }}</span>{% if o.matched %} <small>also called {{ o.matched }}</small>{% endif %} <small>{{ o.note }}</small>{% if o.definition %} <small>{{ o.definition }}</small>{% endif %}</label>{% endfor %}
     {% else %}<p><b>Nothing is called “{{ ask.text }}”.</b> Try a more general name or another spelling, or empty the box to save without it.</p>{% endif %}
   </div>
   {% endif %}
@@ -136,7 +136,7 @@
 {%- endmacro %}
 
 {% macro datalists(fields, allowed) -%}
-{% for f in fields if f.kind == 'many' %}<datalist id="list-{{ f.key }}">{% for v in allowed.get(f.key, []) %}<option value="{{ v }}">{% endfor %}</datalist>{% endfor %}
+{% for f in fields if f.kind == 'many' %}<datalist id="list-{{ f.key }}">{% for v, n in allowed.get(f.key, {}).items() %}<option value="{{ v }}" data-n="{{ n }}">{% endfor %}</datalist>{% endfor %}
 {%- endmacro %}
 
 {# The first button in a form is what Enter presses #}

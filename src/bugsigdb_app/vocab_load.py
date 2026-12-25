@@ -58,7 +58,7 @@ CITED = re.compile(r"""^((?:Candidatus )?\[?[A-Z][a-z]+\]?(?: [a-z][a-z-]+)*(?: 
 SCHEMA = """
 create table term (
     kind text not null, id text not null, label text not null, obsolete boolean not null, replaced_by text,
-    n_used integer not null, primary key (kind, id)
+    definition text, n_used integer not null, primary key (kind, id)
 );
 create table term_name (
     kind text not null, id text not null, name text not null, norm text collate "C" not null,
@@ -153,13 +153,13 @@ def ontology_file(cache: Path, name: str) -> Path:
 
 
 def ontology_terms(files: dict[str, Path]) -> tuple[dict[str, tuple], dict[str, set[str]]]:
-    """{id: (label, obsolete, replaced_by)} and {id: synonyms} from the ontologies' files."""
+    """{id: (label, obsolete, replaced_by, definition)} and {id: synonyms} from the ontologies' files."""
     with tempfile.TemporaryDirectory(dir=next(iter(files.values())).parent) as tmp:  # metacurator would take a half-built store for a whole one
         for path in files.values():
             Path(tmp, path.name).symlink_to(path.resolve())
         backend = LocalDuckDBBackend(tmp)
         backend.ensure(list(files))
-        rows = backend.con.execute("select ontology, curie, label, obsolete, replaced_by from terms").fetchall()
+        rows = backend.con.execute("select ontology, curie, label, obsolete, replaced_by, definition from terms").fetchall()
         synonym_rows = backend.con.execute("select curie, synonym from synonyms").fetchall()
         backend.con.close()
     # metacurator keeps replacements that are IRIs or CURIEs as objects; EFO also writes them as literals
@@ -167,10 +167,13 @@ def ontology_terms(files: dict[str, Path]) -> tuple[dict[str, tuple], dict[str, 
         path, "select subject, value from statements where predicate = 'IAO:0100001' and value is not null")}
     terms, synonyms = {}, defaultdict(set)
     # an ID's own ontology speaks for it over another's copy
-    for onto, raw, label, obsolete, replaced in sorted(rows, key=lambda r: (r[0] != r[1].split(":")[0].lower(), r[0])):
+    for _, raw, label, obsolete, replaced, definition in sorted(
+            rows, key=lambda r: (r[0] != r[1].split(":")[0].lower(), r[0])):
         term_id = curie(raw)
         replaced = (curie(replaced) if replaced else literal.get(term_id)) if obsolete else None
-        terms.setdefault(term_id, (label, obsolete, replaced))
+        # some end with who wrote them: "... through the anus[MW,modified]."
+        definition = re.sub(r"\s*\[[^\[\]]*\]\.?$", "", " ".join((definition or "").split())) or None
+        terms.setdefault(term_id, (label, obsolete, replaced, definition))
     for raw, synonym in synonym_rows:
         synonyms[curie(raw)].add(synonym)
     return terms, synonyms
@@ -236,10 +239,10 @@ def term_rows(used: dict, terms: dict, synonyms: dict) -> tuple[list, list]:
             print(f"{len(missing)} {kind} IDs used in BugSigDB are in none of {', '.join(ONTOLOGIES)}: "
                   + ", ".join(f"{i} ({used[kind][i][0]})" for i in missing))
         for term_id in ids | set(used[kind]):
-            ontology_label, obsolete, replaced = terms.get(term_id, (None, False, None))
+            ontology_label, obsolete, replaced, definition = terms.get(term_id, (None, False, None, None))
             name, n = used[kind].get(term_id, (None, 0))
             label = name or ontology_label or term_id
-            out.append((kind, term_id, label, obsolete, replaced, n))
+            out.append((kind, term_id, label, obsolete, replaced, definition, n))
             others = synonyms.get(term_id, set()) | ({ontology_label} if ontology_label else set())
             names += [(kind, term_id, label, norm(label), True, n)]
             names += [(kind, term_id, s, norm(s), False, n) for s in others if norm(s) not in ("", norm(label))]
@@ -338,7 +341,7 @@ async def main() -> None:
         terms, term_names = term_rows(used, *ontology_terms(files))
         taxa = taxon_rows(taxonomy_path(), used)
         for host, n in taxa.pop("unnamed_hosts").items():
-            terms.append(("host_species", host, host, False, None, n))
+            terms.append(("host_species", host, host, False, None, None, n))
             term_names.append(("host_species", host, host, norm(host), True, n))
         tables = {"term": terms, "term_name": term_names, "allowed": allowed_rows(used), **taxa,
                   "ontology": [(name, ontology_version(path), sha256(path)) for name, path in files.items()]}
