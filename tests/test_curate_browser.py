@@ -31,7 +31,7 @@ from bugsigdb_app import papers
 
 PAPERS = {p: {"pmid": p, "doi": f"10.1234/{p}", "title": f"An invented paper about asthma, number {p}",
               "authors": "Nobody A., Noone B.C.", "journal": "Journal of invented results", "year": "2026", "keywords": None}
-          for p in map(str, range(90000001, 90000030)) if p != "90000009"}
+          for p in map(str, range(90000001, 90000040)) if p != "90000009"}
 
 async def lookup(paper):
     if paper.get("pmid") == "90000009":
@@ -754,7 +754,7 @@ def test_lost_typing_comes_back_on_its_own_paper(site, browser):
 
 def test_a_search_that_takes_too_long_says_so(site, browser):
     page = as_person(browser, site, "Ana")
-    draft(page, "90000077")
+    draft(page, "90000030")
     page.get_by_role("link", name="Edit experiment 1").click()
     page.route("**/curate/find?*", lambda route: route.fulfill(status=503, json={"detail": "The search took too long."}))
     signature(page, 1).get_by_label("Or add one taxon").fill("Bacilus")

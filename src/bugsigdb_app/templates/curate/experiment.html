@@ -16,6 +16,7 @@
 <li class="choice{{ ' open' if r.undecided }}" id="s{{ s.n }}-t{{ k }}" tabindex="-1">
   {% set written = last_level(r.written) %}
   <fieldset><legend>{% if r.tax_id %}“{{ written }}” is the name of more than one taxon. Is this the right one?{% elif not r.undecided %}{{ '“' ~ written ~ '”' if written else 'A taxon without a name' }} is kept without an NCBI ID.{% elif r.candidates %}“{{ written }}”: which taxon is it?{% elif r.cut %}“{{ written }}” has no exact match, and looking for similar names took too long. Press “Match these names” to look again.{% else %}“{{ written }}” is not in NCBI’s taxonomy.{% endif %}</legend>
+    {% if r.cut and r.candidates %}<p class="hint">There was no time to look for similar names. Press “Match these names” to look again.</p>{% endif %}
     {% for c in r.candidates %}
     <label class="opt"><input type="radio" name="{{ name }}.{{ k }}" value="{{ c.tax_id }}|{{ r.written }}"{{ ' checked' if c.tax_id == r.tax_id }}> <span class="tax{{ ' it' if c.rank in ITALIC_RANKS }}">{{ c.name }}</span> <small>{{ c.rank }}{% if c.apart %}, {{ c.apart }}{% endif %}{% if c.matched %}, also called {{ c.matched }}{% endif %} · {{ 'in ' ~ c.n_used ~ ' BugSigDB experiment' ~ ('s' if c.n_used != 1) if c.n_used else 'not in BugSigDB yet' }}</small></label>
     {% endfor %}
