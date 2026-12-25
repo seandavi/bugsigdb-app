@@ -175,8 +175,9 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
     show: other taxa known by the same name (`matched`), except animals and plants. For ambiguous and none,
     a person has to choose.
 
-    A name of another rank than its prefix says, or below a pasted ancestor that NCBI knows but does not put
-    above it, is never a match, only a suggestion.
+    A name of another rank than its prefix says, or whose nearest pasted ancestor that NCBI knows is not above
+    it, is never a match, only a suggestion. Ancestors further up are not held against it: papers carry old
+    taxonomies, and requiring all of them lost 1 in 5 right matches on NCBI's 2023 lineages.
     """
     parsed = [_parse(line) for line in names]
     levels = {level for _, tries, above in parsed for level in tries + above}
@@ -196,12 +197,13 @@ async def match_taxa(db, names: list[str]) -> list[dict[str, Any]]:
 
     out = []
     for line, (hint, tries, above) in zip(names, parsed, strict=True):
+        nearest = next((known[a].keys() for a in reversed(above) if a in known), None)
         hits = sorted(next((known[t].values() for t in tries if t in known), ()),
                       key=lambda h: (h["loose"], not _rank_fits(hint, h["rank"]), not h["is_label"],
                                      -h["n_used"], h["tax_id"]))
         # "includes" and "in-part" names only suggest
         fit = [h for h in hits if not h["loose"] and _rank_fits(hint, h["rank"])
-               and all(ancestors[h["tax_id"]] & known[a].keys() for a in above if a in known)]
+               and (nearest is None or ancestors[h["tax_id"]] & nearest)]
         best = [h for h in fit if h["is_label"]] or fit  # a scientific name beats another taxon's synonym
         others = [h for h in fit if h not in best and not ancestors[h["tax_id"]] & ANIMALS_AND_PLANTS]
         status = "none" if not best else "ambiguous" if len(best) > 1 else "exact" if best[0]["is_label"] else "synonym"

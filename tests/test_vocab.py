@@ -255,6 +255,13 @@ async def test_a_match_must_agree_with_the_pasted_lineage(db):
     ) == [("exact", [55087]), ("exact", [853]), ("exact", [216851]), ("exact", [216851]), ("synonym", [853])]
 
 
+async def test_only_the_nearest_known_ancestor_has_to_agree(db):
+    # an order or phylum that has since been reclassified, above a genus that still holds
+    assert await matches(db, "f__Hominidae|g__Faecalibacterium|s__Faecalibacterium prausnitzii",
+                         "f__Hominidae|g__No such genus|s__Faecalibacterium prausnitzii") == [
+        ("exact", [853]), ("none", [853])]
+
+
 async def test_a_match_must_have_the_rank_its_prefix_says(db):
     (status, found), = await matches(db, "s__Faecalibacterium")
     assert (status, found[0]) == ("none", 216851)
