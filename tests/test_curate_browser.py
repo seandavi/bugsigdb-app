@@ -438,6 +438,41 @@ def test_the_term_picker_by_keyboard(site, browser):
     expect(box).to_have_value("xyzzy")
 
 
+@pytest.mark.parametrize("width, height, pmid", [(1280, 900, "90000026"), (390, 844, "90000027")])
+def test_suggestions_open_clear_of_the_save_bar(site, browser, width, height, pmid):
+    page = as_person(browser, site, "Ben", viewport={"width": width, "height": height})
+    start(page, pmid)
+    page.get_by_role("link", name="Add the first experiment").click()
+    many = [{"value": f"EFO:{n}|Term {n}", "label": f"Term {n}", "note": f"EFO:{n}", "n": 0, "exact": False} for n in range(8)]
+    page.route("**/curate/find?*", lambda route: route.fulfill(json=many))
+    box, options = page.get_by_role("combobox", name="Body site"), page.locator(".suggest").get_by_role("option")
+
+    def spot(at: Locator) -> tuple[float, float]:
+        """The middle of it, if nothing covers that."""
+        r = at.bounding_box()
+        x, y = r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+        assert at.evaluate("(e, [x, y]) => e.contains(document.elementFromPoint(x, y))", [x, y])
+        return x, y
+
+    for mouse in (True, False):
+        box.evaluate("""e => scrollBy(0, e.getBoundingClientRect().bottom + 4
+                                         - document.querySelector(".savebar").getBoundingClientRect().top)""")
+        page.mouse.click(*spot(box))
+        page.keyboard.type("term")
+        expect(options).to_have_count(8)
+        rect = options.first.locator("..").bounding_box()
+        assert rect["y"] + rect["height"] <= page.locator(".savebar").bounding_box()["y"]
+        spot(box)
+        if mouse:
+            page.mouse.click(*spot(options.nth(3)))
+        else:
+            for _ in range(8):
+                page.keyboard.press("ArrowDown")
+            spot(options.last)
+            page.keyboard.press("Enter")
+        expect(page.get_by_role("checkbox", name="Term 3" if mouse else "Term 7")).to_be_checked()
+
+
 def test_nothing_typed_is_lost(site, browser):
     page = as_person(browser, site, "Ana")
     start(page, "90000004")
