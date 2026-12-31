@@ -26,6 +26,10 @@ just up && just reset                # Postgres with the pinned snapshot in snap
 just check                           # ruff check + pytest
 ```
 
+`reset`, `test` and `check` always use this worktree's compose Postgres on `127.0.0.1` (port `DB_PORT`, default
+5442) and ignore any `DATABASE_URL` in the shell or `.env`. Run them through `just`: the loader and pytest run
+directly use whatever `DATABASE_URL` is set.
+
 CI (`.github/workflows/ci.yml`) runs the same ruff and pytest against the pinned snapshot, and also
 runs `docker build .`. Line length is 120.
 

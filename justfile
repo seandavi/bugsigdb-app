@@ -1,7 +1,12 @@
 # Local dev against the compose Postgres. Ports and project name come from .env (see `just env`).
 set dotenv-load
 export COMPOSE_PROJECT_NAME := env("COMPOSE_PROJECT_NAME", "bugsigdb-dev")
-export DATABASE_URL := env("DATABASE_URL", "postgresql://bsdb:bsdb@127.0.0.1:" + env("DB_PORT", "5442") + "/bsdb")
+
+# This worktree's compose Postgres, on loopback. `reset` swaps schemas and the tests write, so both use
+# only this, whatever DATABASE_URL the shell or .env holds.
+db_port := env("DB_PORT", "5442")
+local_database_url := "postgresql://bsdb:bsdb@127.0.0.1:" + (if db_port =~ '^[0-9]+$' { db_port } else { error("DB_PORT must be a port number") }) + "/bsdb"
+export DATABASE_URL := env("DATABASE_URL", local_database_url)
 
 # Give this worktree its own containers, database and ports (n = 1..9; without it, the defaults apply)
 env n:
@@ -17,9 +22,9 @@ down:
 load:
     uv run python -m bugsigdb_app.load
 
-# Reload the pinned data snapshot that CI uses
+# Reload the pinned data snapshot that CI uses, into the local compose Postgres
 reset:
-    set -a && . ./snapshot.env && uv run python -m bugsigdb_app.load
+    set -a && . ./snapshot.env && DATABASE_URL='{{local_database_url}}' uv run python -m bugsigdb_app.load
 
 # Ontology terms, NCBI taxa and allowed values for the forms; run after `load` (~4 GB cache on first run)
 vocab:
@@ -38,4 +43,4 @@ check: test
 
 test:
     uv run ruff check
-    uv run --group vocab pytest -q  # the browser tests need `uv run playwright install chromium` once
+    DATABASE_URL='{{local_database_url}}' uv run --group vocab pytest -q  # the browser tests need `uv run playwright install chromium` once
